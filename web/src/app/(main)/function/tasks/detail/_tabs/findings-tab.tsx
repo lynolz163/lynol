@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { FindingOwnerDispatch } from "@/components/finding-owner-dispatch";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskFindingMilestone } from "@/components/task-finding-milestone";
 import { Badge } from "@/components/ui/badge";
@@ -203,6 +204,7 @@ export function FindingsTab({ task, onUpdated }: { task: Task; onUpdated: () => 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-medium text-sm">漏洞处置</h3>
             <div className="flex flex-wrap gap-2">
+              <FindingOwnerDispatch task={task} onUpdated={refreshAfterMilestone} />
               <TaskFindingMilestone task={task} milestone="dispatch" onUpdated={refreshAfterMilestone} />
               <TaskFindingMilestone task={task} milestone="developer_fixed" onUpdated={refreshAfterMilestone} />
             </div>

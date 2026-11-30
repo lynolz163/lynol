@@ -8,7 +8,8 @@ package notify
 // 而推送内容应当反映**事发当时**的结论——回查会得到「事后被改成 low」的
 // 危险误导。另外 fan-out 与渲染因此不必 JOIN findings/tasks/assets 三张表。
 type Snapshot struct {
-	Report *ReportContent `json:"report,omitempty"`
+	OwnerDispatch *OwnerDispatchContent `json:"owner_dispatch,omitempty"`
+	Report        *ReportContent        `json:"report,omitempty"`
 	// 事件类型：finding_created / finding_status_changed
 	Kind      string  `json:"kind"`
 	FindingID int64   `json:"finding_id"`
@@ -57,7 +58,8 @@ func (i Item) Title() string {
 
 // Message 是一次渠道发送的完整内容。
 type Message struct {
-	Report *ReportContent
+	OwnerDispatch *OwnerDispatchContent
+	Report        *ReportContent
 	// 单条推送时长度为 1；汇总推送（digest）时为一整批。
 	// 空切片是非法的，调用方须保证至少一条。
 	Items []Item
@@ -76,4 +78,26 @@ type ReportContent struct {
 	ID             int64    `json:"id"`
 	Title          string   `json:"title"`
 	Lines          []string `json:"lines"`
+}
+
+// OwnerDispatchContent freezes the manually confirmed recipient and selected
+// findings. Delivery must not resolve a different owner from current org data.
+type OwnerDispatchContent struct {
+	BatchID        int64               `json:"batch_id"`
+	RecipientID    int64               `json:"recipient_id"`
+	RecipientName  string              `json:"recipient_name"`
+	RecipientEmail string              `json:"recipient_email"`
+	Items          []OwnerDispatchItem `json:"items"`
+}
+
+type OwnerDispatchItem struct {
+	FindingID int64    `json:"finding_id"`
+	TaskID    int64    `json:"task_id"`
+	TaskName  string   `json:"task_name"`
+	Name      string   `json:"name"`
+	VulnClass string   `json:"vulnclass"`
+	Severity  string   `json:"severity"`
+	Summary   string   `json:"summary"`
+	Assets    []string `json:"assets"`
+	Status    string   `json:"status"`
 }

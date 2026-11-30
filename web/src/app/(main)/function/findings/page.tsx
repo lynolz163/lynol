@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { FindingMilestoneDialog } from "@/components/finding-milestone-dialog";
+import { FindingOwnerDispatch } from "@/components/finding-owner-dispatch";
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -1143,6 +1144,7 @@ export default function FindingsPage() {
             {selectedIds.size > 0 && (
               <span className="text-muted-foreground text-xs tabular-nums">已选 {selectedIds.size} 条</span>
             )}
+            <FindingOwnerDispatch initialFindingIds={[...selectedIds]} />
             <Button size="sm" variant="outline" asChild>
               <Link href="/settings/org?tab=assets">按资产划归</Link>
             </Button>

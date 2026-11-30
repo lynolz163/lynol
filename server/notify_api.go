@@ -101,7 +101,9 @@ func toNotifyDeliveryDTO(dl *db.NotificationDelivery) notifyDeliveryDTO {
 		NextAttempt: dl.NextAttemptAt,
 		Severity:    snap.Severity,
 	}
-	if snap.Name != "" {
+	if snap.OwnerDispatch != nil {
+		dto.Title = fmt.Sprintf("%s · %s · %d 个漏洞 · 批次 #%d", snap.OwnerDispatch.RecipientName, snap.OwnerDispatch.RecipientEmail, len(snap.OwnerDispatch.Items), snap.OwnerDispatch.BatchID)
+	} else if snap.Name != "" {
 		dto.Title = snap.Name
 	} else {
 		dto.Title = snap.VulnClass

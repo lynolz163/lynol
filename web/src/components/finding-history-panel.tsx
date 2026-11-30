@@ -15,6 +15,8 @@ const eventLabels: Record<string, string> = {
   sla_changed: "SLA 规则调整",
   assignment_changed: "归属调整",
   primary_asset_changed: "归属主资产调整",
+  manual_contact_changed: "人工负责人记录变更",
+  owner_email_sent: "负责人下发邮件已提交",
   dispatched: "漏洞下发",
   developer_fixed: "开发反馈已修复",
   retest_requested: "发起复测",
@@ -132,6 +134,22 @@ export function FindingHistoryPanel({
                     {event.metadata.business_line || "业务线未归属"}
                     ；负责人：{event.metadata.old_assignee || "负责人未指派"} →{" "}
                     {event.metadata.assignee || "负责人未指派"}
+                  </p>
+                )}
+                {event.kind === "manual_contact_changed" && (
+                  <p className="mt-1 break-words">
+                    姓名：{event.metadata.old_name || "未记录"} → {event.metadata.name || "未记录"}
+                    <br />
+                    邮箱：{event.metadata.old_email || "未记录"} → {event.metadata.email || "未记录"}
+                  </p>
+                )}
+                {event.kind === "owner_email_sent" && (
+                  <p className="mt-1 break-words">
+                    收件人：{event.metadata.recipient_name} · {event.metadata.recipient_email}
+                    {event.metadata.batch_id && ` · 批次 #${event.metadata.batch_id}`}
+                    <br />
+                    邮件服务器已接受发送
+                    {event.metadata.dispatch_reason && `；${event.metadata.dispatch_reason}`}
                   </p>
                 )}
                 {event.new_status && (

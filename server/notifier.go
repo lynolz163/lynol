@@ -149,7 +149,7 @@ func (n *Notifier) step(ctx context.Context) {
 		if ch.Mode == db.NotifyModeDigest {
 			var reportDue bool
 			if err := n.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d
-				JOIN notification_events e ON e.id=d.event_id WHERE d.channel_id=$1 AND e.kind='governance_report'
+				JOIN notification_events e ON e.id=d.event_id WHERE d.channel_id=$1 AND e.kind IN ('governance_report','finding_owner_dispatch')
 				AND d.state IN ('pending','sending') AND d.next_attempt_at<=now())`, ch.ID).Scan(&reportDue); err != nil {
 				log.Printf("[notify] report delivery check: %v", err)
 				continue
@@ -219,7 +219,15 @@ func (n *Notifier) stepRealtime(ctx context.Context, ch *db.NotificationChannel,
 			continue
 		}
 		deliveryConfig := cfg
-		if msg.Report != nil && msg.Report.DepartmentID > 0 {
+		if msg.OwnerDispatch != nil {
+			if ch.Kind != notify.KindEmail {
+				err = fmt.Errorf("人工负责人下发仅支持邮件渠道")
+			} else {
+				deliveryConfig = maps.Clone(cfg)
+				deliveryConfig["to"] = []any{msg.OwnerDispatch.RecipientEmail}
+				deliveryConfig["cc"] = []any{}
+			}
+		} else if msg.Report != nil && msg.Report.DepartmentID > 0 {
 			// Stored scope remains authoritative, including reports queued before
 			// business_line_id was added to notification payloads.
 			var raw []byte
@@ -392,6 +400,15 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 	sendCtx, cancel := context.WithTimeout(ctx, notifySendTimeout)
 	defer cancel()
 	delivered, err := channel.Send(sendCtx, cfg, msg)
+	if err == nil && msg.OwnerDispatch != nil {
+		// An owner-dispatch delivery contains one complete email, with many
+		// findings. The SMTP adapter reports item count; the queue counts emails.
+		if delivered == len(msg.Items) {
+			delivered = 1
+		} else {
+			err = fmt.Errorf("邮件未包含全部已确认漏洞（%d/%d），未记录下发时间", delivered, len(msg.Items))
+		}
+	}
 	if err == nil && delivered > 0 {
 		if delivered > len(deliveries) {
 			// 渠道回报的条数不可能超过投递数；真发生了说明渲染层算错了，
@@ -513,6 +530,22 @@ func (n *Notifier) renderSingle(ctx context.Context, dl *db.NotificationDelivery
 			link = fmt.Sprintf("%s/remediation-report?id=%d", baseURL, snap.Report.ID)
 		}
 		return notify.Message{Report: snap.Report, Items: []notify.Item{{Name: snap.Report.Title}}, HomeURL: link}, nil
+	}
+	if snap.Kind == notify.EventFindingOwnerDispatch {
+		content := snap.OwnerDispatch
+		if content == nil || content.RecipientEmail == "" || len(content.Items) == 0 {
+			return notify.Message{}, fmt.Errorf("人工负责人下发快照缺少收件人或漏洞列表")
+		}
+		items := make([]notify.Item, 0, len(content.Items))
+		for _, finding := range content.Items {
+			item := notify.Item{FindingID: finding.FindingID, Name: finding.Name, VulnClass: finding.VulnClass,
+				Severity: finding.Severity, Summary: finding.Summary, Assets: finding.Assets}
+			if baseURL != "" {
+				item.DetailURL = fmt.Sprintf("%s/function/findings/detail?id=%d", baseURL, finding.FindingID)
+			}
+			items = append(items, item)
+		}
+		return notify.Message{OwnerDispatch: content, Items: items, Batch: true, HomeURL: baseURL}, nil
 	}
 	item, err := n.itemFor(ctx, snap, baseURL)
 	if err != nil {

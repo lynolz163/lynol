@@ -2,7 +2,10 @@
 
 import * as React from "react";
 
+import Link from "next/link";
+
 import {
+  ArrowLeftIcon,
   ArrowUpIcon,
   Bot,
   ChevronDownIcon,
@@ -58,6 +61,7 @@ import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
+import { TASK_TABS } from "@/lib/task-tabs";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -1350,6 +1354,31 @@ export default function ChatPage() {
       data-content-padding="false"
       className="flex h-[calc(100svh-3rem)] min-w-0 flex-col overflow-hidden p-3 sm:p-4 md:h-[calc(100svh-4rem)] md:p-6"
     >
+      <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/function/tasks">
+            <ArrowLeftIcon data-icon="inline-start" /> 任务会话
+          </Link>
+        </Button>
+        {selected?.task_id ? (
+          <>
+            <span className="shrink-0 text-muted-foreground text-xs">任务 #{selected.task_id}</span>
+            <nav aria-label="所属任务导航" className="no-scrollbar min-w-0 overflow-x-auto">
+              <div className="inline-flex min-w-max items-center rounded-lg bg-muted p-[3px]">
+                {TASK_TABS.map((item) => (
+                  <Link
+                    key={item.value}
+                    href={`/function/tasks/detail?id=${selected.task_id}&tab=${item.value}`}
+                    className="rounded-md px-1.5 py-1 text-sm font-medium whitespace-nowrap text-foreground/60 transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </div>
+            </nav>
+          </>
+        ) : null}
+      </div>
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
         {/* left: conversation list */}
         <div className="bg-card flex flex-col overflow-hidden rounded-lg border">

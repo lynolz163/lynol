@@ -33,6 +33,15 @@ export interface FindingHistoryEvent {
     assignee?: string;
     old_business_line?: string;
     old_assignee?: string;
+    old_name?: string;
+    name?: string;
+    old_email?: string;
+    email?: string;
+    batch_id?: number;
+    recipient_name?: string;
+    recipient_email?: string;
+    dispatch_recorded?: boolean;
+    dispatch_reason?: string;
   };
 }
 

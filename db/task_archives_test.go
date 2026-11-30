@@ -197,7 +197,12 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.AddFinding(task.ID, nodeID, vulnclass, "archive finding", SeverityCritical, "summary", "evidence", "worker", []int64{assetID}); err != nil {
+	findingID, err := d.AddFinding(task.ID, nodeID, vulnclass, "archive finding", SeverityCritical, "summary", "evidence", "worker", []int64{assetID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err := d.SetFindingManualContact(t.Context(), findingID, "归档联系人", "archive-contact@example.invalid")
+	if err != nil {
 		t.Fatal(err)
 	}
 	archive, err := d.QueueTaskArchive(task.ID)
@@ -222,6 +227,9 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if snapshot.DataCounts["assets"] != 1 || snapshot.DataCounts["exploration_nodes"] < 2 {
 		t.Fatalf("unexpected snapshot counts: %#v", snapshot.DataCounts)
 	}
+	if snapshot.DataCounts["finding_manual_contacts"] != 1 {
+		t.Fatal("manual contact missing from archive", snapshot.DataCounts)
+	}
 	if err := d.CompleteTaskArchive(archive.ID, snapshot, "/tmp/test-task.tar.zst", "abc", 100, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +248,10 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	}
 	if nodes != 0 || assets != 0 || usage != 0 {
 		t.Fatalf("hot compaction left nodes=%d assets=%d usage=%d", nodes, assets, usage)
+	}
+	var contacts int
+	if err := d.QueryRow(`SELECT count(*) FROM finding_manual_contacts WHERE finding_id=$1`, findingID).Scan(&contacts); err != nil || contacts != 0 {
+		t.Fatal("archived contact still in hot store", contacts, err)
 	}
 	ready, err := d.GetTaskArchive(archive.ID)
 	if err != nil || ready == nil || ready.State != ArchiveReady {
@@ -296,6 +308,13 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	}
 	if nodes < 2 || assets != 1 || usage != 1 {
 		t.Fatalf("restore incomplete nodes=%d assets=%d usage=%d", nodes, assets, usage)
+	}
+	restoredContact, err := d.GetFindingManualContact(t.Context(), findingID)
+	if err != nil || restoredContact.Name != contact.Name || restoredContact.Email != contact.Email || restoredContact.UpdatedAt == nil || !restoredContact.UpdatedAt.Equal(*contact.UpdatedAt) {
+		t.Fatalf("manual contact lost on archive restore: %+v %v", restoredContact, err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM finding_history WHERE finding_id=$1 AND kind='manual_contact_changed'`, findingID).Scan(&contacts); err != nil || contacts != 1 {
+		t.Fatal("restore changed manual contact audit", contacts, err)
 	}
 	var restoredRawRequest, restoredRawResponse string
 	if err := d.QueryRow(`SELECT COALESCE(raw_request,''),COALESCE(raw_response,'') FROM llm_records WHERE task_id=$1`, fmt.Sprint(task.ID)).

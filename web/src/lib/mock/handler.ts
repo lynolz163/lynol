@@ -1972,6 +1972,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // ── exploration ──
   if (path === "/exploration/findings/metrics") { mockResponsibilityDirectory(mockFindings); return mockFindingMetrics(q); }
   if (path === "/exploration/findings/metrics/refresh") return { ok: true };
+  if (/^\/exploration\/findings\/[^/]+\/manual-contact$/.test(path)) {
+    if (m === "GET") return { name: "", email: "", updated_at: null };
+    throw new Error("当前静态示例无法保存人工记录，请连接真实预览或正式服务。");
+  }
   if (path === "/exploration/findings/sla") {
     return m === "PUT" ? saveMockFindingSLA(b as FindingSLA) : mockFindingSLA;
   }
@@ -2101,6 +2105,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       const conversationID = mockConversations.reduce((max, item) => Math.max(max, item.id), 0) + 1;
       mockConversations.unshift({
         id: conversationID,
+        task_id: finding.task_id ? Number(finding.task_id) : undefined,
         agent_key: "retester",
         title: `复测 #${finding.id} · ${finding.name || finding.vulnclass}`,
         pinned: false,

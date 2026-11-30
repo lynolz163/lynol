@@ -27,6 +27,9 @@ func htmlSeverityColor(severity string) string {
 
 // htmlTitle 返回邮件主题。
 func htmlTitle(m Message) string {
+	if m.OwnerDispatch != nil {
+		return fmt.Sprintf("[ARTEX] 漏洞下发 · %s · %d 个待处置漏洞", OneLine(m.OwnerDispatch.RecipientName, 100), len(m.Items))
+	}
 	return markdownTitle(m)
 }
 
@@ -34,7 +37,16 @@ func htmlTitle(m Message) string {
 func htmlBody(m Message, maxRunes int) string {
 	var b strings.Builder
 	b.WriteString(`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;color:#262626;line-height:1.6;">`)
-	if m.Report != nil {
+	if m.OwnerDispatch != nil {
+		fmt.Fprintf(&b, "<p>%s，您好：</p><p>以下为本次下发给您负责处理的漏洞，请安排修复并反馈结果。</p>", htmlEscape(m.OwnerDispatch.RecipientName))
+		b.WriteString(htmlBatchIntro(m))
+		for i, it := range m.Items {
+			snapshot := m.OwnerDispatch.Items[i]
+			fmt.Fprintf(&b, `<p style="color:#595959;font-size:13px;margin:16px 0 4px;">漏洞 #%d · 任务 #%d %s · %s</p>`,
+				it.FindingID, snapshot.TaskID, htmlEscape(snapshot.TaskName), htmlEscape(StatusLabel(snapshot.Status)))
+			b.WriteString(htmlItem(it, true))
+		}
+	} else if m.Report != nil {
 		fmt.Fprintf(&b, "<h2>%s</h2>", htmlEscape(m.Report.Title))
 		for _, line := range m.Report.Lines {
 			fmt.Fprintf(&b, "<p>%s</p>", htmlEscape(line))
@@ -57,7 +69,9 @@ func htmlBody(m Message, maxRunes int) string {
 // htmlBatchIntro 渲染汇总邮件开头：条数与级别分布。
 func htmlBatchIntro(m Message) string {
 	var b strings.Builder
-	if m.WindowMinutes > 0 {
+	if m.OwnerDispatch != nil {
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">本次下发 %d 个漏洞</h2>`, len(m.Items))
+	} else if m.WindowMinutes > 0 {
 		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">近 %d 分钟新增 %d 个漏洞</h2>`, m.WindowMinutes, len(m.Items))
 	} else {
 		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">新增 %d 个漏洞</h2>`, len(m.Items))

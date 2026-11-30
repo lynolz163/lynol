@@ -1110,6 +1110,16 @@ CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status, created_at DE
 -- 「按资产」视图靠 asset_ids @> '[<id>]' 反查发现,没有这个 GIN 索引就是全表扫。
 CREATE INDEX IF NOT EXISTS idx_findings_asset_ids ON findings USING GIN(asset_ids jsonb_path_ops);
 
+-- Manually recorded contact details belong to this finding only. They do not
+-- participate in organization ownership or SLA reports. Explicit owner mail
+-- dispatch uses this contact without changing the organization's recipient.
+CREATE TABLE IF NOT EXISTS finding_manual_contacts (
+    finding_id BIGINT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- 手动复测属于独立会话；结论与原漏洞处置状态分开保存。
 CREATE TABLE IF NOT EXISTS finding_retests (
     id BIGSERIAL PRIMARY KEY,
@@ -1386,3 +1396,52 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_batch
     ON notification_deliveries(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
     ON notification_deliveries(channel_id, id DESC);
+
+-- Explicit owner mail dispatch freezes each recipient and their finding list.
+-- These audit records survive task archives, finding deletion and channel removal.
+CREATE TABLE IF NOT EXISTS finding_owner_dispatch_batches (
+    id BIGSERIAL PRIMARY KEY,
+    request_key TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL,
+    channel_id BIGINT REFERENCES notification_channels(id) ON DELETE SET NULL,
+    channel_name TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('tasks','all_open')),
+    task_ids BIGINT[] NOT NULL DEFAULT '{}',
+    created_by TEXT NOT NULL DEFAULT 'ARTEX 管理员',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS finding_owner_dispatch_recipients (
+    id BIGSERIAL PRIMARY KEY,
+    batch_id BIGINT NOT NULL REFERENCES finding_owner_dispatch_batches(id),
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    findings JSONB NOT NULL,
+    delivery_id BIGINT UNIQUE,
+    state TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    sent_at TIMESTAMPTZ,
+    history_recorded_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_finding_owner_dispatch_recipients_batch
+    ON finding_owner_dispatch_recipients(batch_id,id);
+
+CREATE OR REPLACE FUNCTION sync_finding_owner_dispatch_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='DELETE' THEN
+        UPDATE finding_owner_dispatch_recipients SET
+            state=CASE WHEN OLD.state IN ('pending','sending') THEN 'skipped' ELSE OLD.state END,
+            attempts=OLD.attempts,
+            last_error=CASE WHEN OLD.state IN ('pending','sending') THEN '通知渠道或投递记录已删除，未继续发送' ELSE OLD.last_error END,
+            sent_at=OLD.sent_at
+        WHERE delivery_id=OLD.id;
+        RETURN OLD;
+    END IF;
+    UPDATE finding_owner_dispatch_recipients SET state=NEW.state,attempts=NEW.attempts,
+        last_error=NEW.last_error,sent_at=NEW.sent_at WHERE delivery_id=NEW.id;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_finding_owner_dispatch_delivery ON notification_deliveries;
+CREATE TRIGGER trg_finding_owner_dispatch_delivery AFTER UPDATE OR DELETE ON notification_deliveries
+    FOR EACH ROW EXECUTE FUNCTION sync_finding_owner_dispatch_delivery();

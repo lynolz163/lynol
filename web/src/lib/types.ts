@@ -549,6 +549,12 @@ export interface FindingAttribution {
   attribution_quality: string;
 }
 
+export interface FindingManualContact {
+  name: string;
+  email: string;
+  updated_at: string | null;
+}
+
 export interface Finding {
   org_attribution?: FindingAttribution;
   business_line_id?: number;
@@ -813,6 +819,7 @@ export interface FindingRetest {
 
 export interface Conversation {
   id: number;
+  task_id?: number; // verified task context for linked conversations
   running?: boolean; // live server state, returned with the conversation list
   agent_key: string;
   title: string;

@@ -41,6 +41,7 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingMilestone,
+  FindingManualContact,
   FindingQuery,
   FindingRetest,
   FindingStats,
@@ -120,13 +121,15 @@ function getToken(): string | null {
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const taskMilestone = /^\/tasks\/[^/]+\/findings\/(?:dispatch|developer-fixed)(?:-preview)?$/.test(path);
-  const realGovernance = process.env.NEXT_PUBLIC_GOVERNANCE_REAL_API === "1" && (taskMilestone || /^\/exploration\/(findings|finding-groups|finding-asset-tree|responsibility|responsibility-options|finding-reports|finding-report-schedules)([/?]|$)/.test(path));
+  const ownerDispatch = /^\/finding-owner-dispatch([/?]|$)/.test(path);
+  const realGovernance = process.env.NEXT_PUBLIC_GOVERNANCE_REAL_API === "1" && (taskMilestone || ownerDispatch || /^\/exploration\/(findings|finding-groups|finding-asset-tree|responsibility|responsibility-options|finding-reports|finding-report-schedules)([/?]|$)/.test(path));
   if (MOCK && taskMilestone && !realGovernance) throw new Error("当前示例环境不支持记录任务漏洞处置时间，请连接真实预览或正式服务。");
+  if (MOCK && ownerDispatch && !realGovernance) throw new Error("当前静态示例不支持邮件下发，请连接真实预览或正式服务。");
   if (MOCK && !realGovernance) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
   const token = getToken();
   const r = await fetch(`/api${path}`, {
     ...init,
-    signal: init?.signal ?? (realGovernance || taskMilestone ? AbortSignal.timeout(30_000) : undefined),
+    signal: init?.signal ?? (realGovernance || taskMilestone || ownerDispatch ? AbortSignal.timeout(30_000) : undefined),
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -601,6 +604,12 @@ export const api = {
     http<FindingSLA>("/exploration/findings/sla", { method: "PUT", body: JSON.stringify(rules) }),
   findingHistory: (id: string, before = 0) =>
     get<{ items: FindingHistoryEvent[] }>(`/exploration/findings/${encodeURIComponent(id)}/history?before=${before}`),
+  findingManualContact: (id: string) =>
+    http<FindingManualContact>(`/exploration/findings/${encodeURIComponent(id)}/manual-contact`, { signal: AbortSignal.timeout(30_000) }),
+  saveFindingManualContact: (id: string, contact: Pick<FindingManualContact, "name" | "email">) =>
+    http<FindingManualContact>(`/exploration/findings/${encodeURIComponent(id)}/manual-contact`, {
+      method: "PUT", body: JSON.stringify(contact), signal: AbortSignal.timeout(30_000),
+    }),
   findingsPage: (q: FindingQuery) => {
     const p = findingFilterParams(q);
     p.set("page", String(q.page));

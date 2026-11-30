@@ -10,8 +10,11 @@ import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { FindingAttributionCard } from "@/components/finding-attribution-card";
+import { FindingDepartmentField } from "@/components/finding-department-field";
 import { FindingHistoryPanel } from "@/components/finding-history-panel";
+import { FindingManualContactField } from "@/components/finding-manual-contact-field";
 import { FindingMilestoneDialog } from "@/components/finding-milestone-dialog";
+import { FindingOwnerField } from "@/components/finding-owner-field";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
@@ -322,6 +325,21 @@ function FindingDetailInner() {
                       </SelectContent>
                     </Select>
                   )}
+                </FieldRow>
+
+                <FieldRow label="归属部门">
+                  <FindingDepartmentField key={finding.id} finding={finding} onSaved={load} />
+                </FieldRow>
+                <FieldRow label="人工负责人">
+                  <FindingManualContactField
+                    key={finding.id}
+                    findingId={finding.finding_id ?? finding.id}
+                    readOnly={finding.inherited}
+                    onSaved={load}
+                  />
+                </FieldRow>
+                <FieldRow label="组织负责人">
+                  <FindingOwnerField key={finding.id} finding={finding} onSaved={load} />
                 </FieldRow>
 
                 {/* 漏洞类型 */}

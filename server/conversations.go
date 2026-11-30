@@ -48,7 +48,8 @@ func decodeConversationRequest(w http.ResponseWriter, r *http.Request, value any
 
 type conversationListItem struct {
 	*db.Conversation
-	Running bool `json:"running"`
+	Running bool  `json:"running"`
+	TaskID  int64 `json:"task_id,omitempty"`
 }
 
 func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
@@ -61,10 +62,15 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	taskIDs, err := pg.ConversationTaskIDs(r.Context())
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	items := make([]conversationListItem, 0, len(cs))
 	s.chatMu.Lock()
 	for _, c := range cs {
-		items = append(items, conversationListItem{Conversation: c, Running: s.chatBusy[s.convBusyKey(c.ID)]})
+		items = append(items, conversationListItem{Conversation: c, Running: s.chatBusy[s.convBusyKey(c.ID)], TaskID: taskIDs[c.ID]})
 	}
 	s.chatMu.Unlock()
 	writeJSON(w, 200, map[string]any{"conversations": items})

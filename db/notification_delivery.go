@@ -129,7 +129,7 @@ func (d *DB) ClaimRealtimeDeliveries(ctx context.Context, channelID int64, limit
 		sql: `SELECT dd.id FROM notification_deliveries dd
 JOIN notification_channels c ON c.id = dd.channel_id
 WHERE dd.channel_id = $1 AND dd.state IN ($2,$3) AND dd.next_attempt_at <= now()
-  AND c.enabled AND (c.mode = $4 OR EXISTS (SELECT 1 FROM notification_events e WHERE e.id=dd.event_id AND e.kind='governance_report'))
+  AND c.enabled AND (c.mode = $4 OR EXISTS (SELECT 1 FROM notification_events e WHERE e.id=dd.event_id AND e.kind IN ('governance_report','finding_owner_dispatch')))
 ORDER BY dd.next_attempt_at, dd.id
 FOR UPDATE OF dd SKIP LOCKED
 LIMIT $5`,
@@ -152,7 +152,7 @@ func (d *DB) DigestBatchDue(ctx context.Context, channelID int64, minAge time.Du
   SELECT 1 FROM notification_deliveries d
   JOIN notification_channels c ON c.id = d.channel_id
   WHERE d.channel_id = $1 AND d.state IN ($2,$3) AND c.enabled
-    AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.id=d.event_id AND e.kind='governance_report')
+    AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.id=d.event_id AND e.kind IN ('governance_report','finding_owner_dispatch'))
   GROUP BY d.channel_id
   HAVING min(d.created_at) <= now() - make_interval(secs => $4)
 )`, channelID, NotifyStatePending, NotifyStateSending, int64(minAge.Seconds())).Scan(&due)
@@ -188,7 +188,7 @@ func (d *DB) ClaimDigestBatch(ctx context.Context, channelID int64, limit int, l
 		sql: `SELECT dd.id FROM notification_deliveries dd
 JOIN notification_channels c ON c.id = dd.channel_id
 WHERE dd.channel_id = $1 AND dd.state IN ($2,$3) AND dd.next_attempt_at <= now() AND c.enabled
-  AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.id=dd.event_id AND e.kind='governance_report')
+  AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.id=dd.event_id AND e.kind IN ('governance_report','finding_owner_dispatch'))
 ORDER BY dd.id
 FOR UPDATE OF dd SKIP LOCKED
 LIMIT $4`,
@@ -286,9 +286,20 @@ func (d *DB) MarkDeliveriesSent(ctx context.Context, ids []int64) error {
 	if len(args) == 0 {
 		return nil
 	}
-	_, err := d.ExecContext(ctx, `UPDATE notification_deliveries
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `UPDATE notification_deliveries
 SET state=$1, sent_at=now(), last_error='' WHERE id IN (`+ph+`)`, append([]any{NotifyStateSent}, args...)...)
-	return err
+	if err != nil {
+		return err
+	}
+	if err = d.MarkOwnerDispatchSentTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // RescheduleDeliveries 把一批投递退回 pending 并推后重试时间。
@@ -344,6 +355,16 @@ func (d *DB) FailDeliveries(ctx context.Context, ids []int64, errMsg string) err
 // 立即到期。清计数是刻意的——人工点「重发」意味着前几次失败的原因已被处理，
 // 再拿旧计数限制它没有道理。
 func (d *DB) RetryNotificationDelivery(ctx context.Context, id int64) error {
+	if !d.GetBool("notify_enabled", true) {
+		var ownerDispatch bool
+		if err := d.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries d
+ JOIN notification_events e ON e.id=d.event_id WHERE d.id=$1 AND e.kind='finding_owner_dispatch')`, id).Scan(&ownerDispatch); err != nil {
+			return err
+		}
+		if ownerDispatch {
+			return ErrOwnerDispatchDisabled
+		}
+	}
 	res, err := d.ExecContext(ctx, `UPDATE notification_deliveries
 SET state=$2, attempts=0, next_attempt_at=now(), last_error=''
 WHERE id=$1 AND state IN ($3,$4)`, id, NotifyStatePending, NotifyStateFailed, NotifyStateSkipped)

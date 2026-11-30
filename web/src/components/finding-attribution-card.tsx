@@ -130,6 +130,7 @@ export function FindingAttributionCard({ finding, onSaved }: { finding: Finding;
           <Sheet open={open} onOpenChange={changeOpen}>
             <SheetTrigger asChild>
               <Button
+                id="finding-primary-asset-edit"
                 ref={drawerTrigger}
                 size="sm"
                 variant="outline"
@@ -189,7 +190,7 @@ export function FindingAttributionCard({ finding, onSaved }: { finding: Finding;
                     )}
                     {!canEdit && <p className="text-muted-foreground text-xs">需要管理员权限才能更改主资产。</p>}
                     <p className="text-muted-foreground text-xs">
-                      部门与业务线请到资产归属中修改；负责人按业务线、部门和兜底设置依次解析。
+                      确认主资产后，可在详情右侧设置归属部门和负责人。
                     </p>
                   </div>
                 ) : null}
