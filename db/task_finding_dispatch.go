@@ -122,13 +122,15 @@ func taskFindingMilestoneTx(ctx context.Context, tx *sql.Tx, taskID int64, recor
 	if recordedAt != nil {
 		chosenAt = *recordedAt
 	}
+	if lock {
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM findings WHERE task_id=$1 ORDER BY id FOR UPDATE`, taskID); err != nil {
+			return p, nil, chosenAt, err
+		}
+	}
 	column := "f." + milestone + "_at"
 	query = `SELECT f.id,f.status,f.severity,f.created_at,f.dispatched_at,f.developer_fixed_at,` + findingRemediationCycleSQL + `,
 		(` + column + ` IS NULL OR ` + fmt.Sprintf(findingNewAttempt, column) + `)
 		FROM findings f WHERE f.task_id=$1 ORDER BY f.id`
-	if lock {
-		query += ` FOR UPDATE OF f`
-	}
 	rows, err := tx.QueryContext(ctx, query, taskID)
 	if err != nil {
 		return p, nil, chosenAt, err

@@ -11,7 +11,7 @@ import (
 
 type event struct {
 	ID, FindingID                          int64
-	Kind, OldStatus, NewStatus             string
+	Kind, OldStatus, NewStatus, Source     string
 	At, Recorded                           time.Time
 	Metadata                               json.RawMessage
 	AssetID, DepartmentID, LineID, OwnerID *int64

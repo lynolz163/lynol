@@ -79,10 +79,39 @@ func TestGovernanceReportEndToEnd(t *testing.T) {
 		f.pg.Exec(`UPDATE finding_report_schedules SET enabled=false,channel_id=NULL,org_department_ids='{}',org_scope_mode='legacy' WHERE kind='weekly'`)
 	})
 	monday := time.Date(2026, 11, 23, 9, 0, 0, 0, db.FindingMetricsLocation)
-	for range 2 {
-		if err := f.n.s.generateDueFindingReports(t.Context(), monday); err != nil {
+	if err := f.n.s.generateDueFindingReports(t.Context(), monday); err != nil {
+		t.Fatal(err)
+	}
+	var snapshotsBefore, snapshotsAfter int64
+	if err := f.pg.QueryRow(`SELECT count(*) FROM report.daily_snapshot`).Scan(&snapshotsBefore); err != nil {
+		t.Fatal(err)
+	}
+	for _, later := range []time.Time{monday.Add(time.Minute), monday.Add(time.Hour)} {
+		if err := f.n.s.generateDueFindingReports(t.Context(), later); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := f.pg.QueryRow(`SELECT count(*) FROM report.daily_snapshot`).Scan(&snapshotsAfter); err != nil || snapshotsAfter != snapshotsBefore {
+		t.Fatalf("already queued department report regenerated daily snapshots: before=%d after=%d err=%v", snapshotsBefore, snapshotsAfter, err)
+	}
+	monthly := fmt.Sprintf(`{"kind":"monthly","enabled":true,"weekday":1,"monthday":1,"hour":9,"minute":0,"scope_mode":"departments","department_ids":[%d],"filter":{"severity":""}}`, department.ID)
+	if response := f.request("PUT", "/api/exploration/finding-report-schedules", monthly); response.Code != 200 {
+		t.Fatalf("save monthly schedule: %d %s", response.Code, response.Body.String())
+	}
+	t.Cleanup(func() {
+		f.pg.Exec(`UPDATE finding_report_schedules SET enabled=false,channel_id=NULL,org_department_ids='{}',org_scope_mode='legacy' WHERE kind='monthly'`)
+	})
+	if err := f.n.s.generateDueFindingReports(t.Context(), monday); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pg.QueryRow(`SELECT count(*) FROM report.daily_snapshot`).Scan(&snapshotsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.n.s.generateDueFindingReports(t.Context(), monday.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pg.QueryRow(`SELECT count(*) FROM report.daily_snapshot`).Scan(&snapshotsAfter); err != nil || snapshotsAfter != snapshotsBefore {
+		t.Fatalf("already queued monthly report regenerated daily snapshots: before=%d after=%d err=%v", snapshotsBefore, snapshotsAfter, err)
 	}
 	var id, eventID int64
 	if err := f.pg.QueryRow(`SELECT id,event_id FROM finding_reports WHERE kind='weekly' AND period_start='2026-11-16' AND attribution_version=1 AND department_id=$1 AND (filter->>'department_id')::bigint=$1`, department.ID).Scan(&id, &eventID); err != nil {

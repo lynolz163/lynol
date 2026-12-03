@@ -1088,6 +1088,7 @@ export interface NotificationMeta {
 
 // NotificationDelivery 是一条投递记录，用于投递历史与失败重发。
 export interface NotificationDelivery {
+  email_recipient_results?: { email: string; role: "to" | "cc"; state: "sent" | "rejected" | "not_sent"; error?: string; retryable?: boolean }[];
   id: number;
   finding_id: string;
   event_kind: string; // finding_created | finding_status_changed

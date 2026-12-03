@@ -54,6 +54,8 @@ type notifyDeliveryDTO struct {
 	// 消息标题摘要，让历史列表不必展开就能看出这条推的是什么。
 	Title    string `json:"title"`
 	Severity string `json:"severity"`
+
+	EmailRecipientResults []notify.EmailRecipientResult `json:"email_recipient_results,omitempty"`
 }
 
 func toNotifyChannelDTO(ch *db.NotificationChannel) notifyChannelDTO {
@@ -100,6 +102,8 @@ func toNotifyDeliveryDTO(dl *db.NotificationDelivery) notifyDeliveryDTO {
 		SentAt:      dl.SentAt,
 		NextAttempt: dl.NextAttemptAt,
 		Severity:    snap.Severity,
+
+		EmailRecipientResults: dl.EmailRecipientResults,
 	}
 	if snap.OwnerDispatch != nil {
 		dto.Title = fmt.Sprintf("%s · %s · %d 个漏洞 · 批次 #%d", snap.OwnerDispatch.RecipientName, snap.OwnerDispatch.RecipientEmail, len(snap.OwnerDispatch.Items), snap.OwnerDispatch.BatchID)

@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { clientRequestID } from "@/lib/client-request-id";
 import {
   type OrgAPIError,
   type OrgAsset,
@@ -298,7 +299,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
     setSaving(true);
     setSaveError("");
     try {
-      const result = await orgAssetAPI.saveRule(draft, crypto.randomUUID());
+      const result = await orgAssetAPI.saveRule(draft, clientRequestID());
       setDraft(null);
       setDisablePreview(null);
       setRefresh((value) => value + 1);
@@ -377,7 +378,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
     setApplyError("");
     try {
       setApplication(await orgAssetAPI.previewApplication(includeOwned, scope));
-      setApplyKey(crypto.randomUUID());
+      setApplyKey(clientRequestID());
     } catch (e) {
       setApplyError((e as Error).message);
     } finally {

@@ -53,6 +53,8 @@ func (s *Server) findingManualContact(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, db.ErrFindingNotFound):
 		writeErr(w, 404, "漏洞不存在")
+	case errors.Is(err, db.ErrTaskArchiveState):
+		writeErr(w, 409, "任务正在归档或已经归档，请恢复任务后再修改负责人联系方式")
 	case err != nil:
 		log.Printf("[finding] manual contact finding=%d: %v", id, err)
 		writeErr(w, 500, "读取或保存负责人联系方式失败，请稍后重试")

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { clientRequestID } from "@/lib/client-request-id";
 import { type OrgAPIError, type OrgNotificationDraft, type OrgNotificationOptions, orgAPI } from "@/lib/org";
 
 import type { Draft } from "./form";
@@ -151,7 +152,7 @@ export function NotificationChannels({
           variant="outline"
           disabled={disabled || !options}
           onClick={() => {
-            const client_key = crypto.randomUUID();
+            const client_key = clientRequestID();
             change({
               channel_drafts: [
                 ...draft.channel_drafts,

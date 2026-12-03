@@ -761,6 +761,11 @@ func (d *DB) RecordFindingMilestoneBatch(ctx context.Context, ids []int64, miles
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Read the cycle and eligibility in a new statement after acquiring the row
+	// locks, so a concurrent milestone or retest committed while waiting is seen.
+	if _, err := tx.ExecContext(ctx, `SELECT id FROM findings WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE`, ids); err != nil {
+		return nil, err
+	}
 	var chosenAt time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT now()`).Scan(&chosenAt); err != nil {
 		return nil, err

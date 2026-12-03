@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -16,6 +17,8 @@ import (
 
 var ownerDispatchRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
 var ownerDispatchFingerprint = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+const maxOwnerDispatchBatch = 1000
 
 func (s *Server) findingOwnerDispatchOptions(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
@@ -40,7 +43,10 @@ func (s *Server) findingOwnerDispatchPreview(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := pg.PreviewOwnerDispatch(ctx, in)
-	s.ownerDispatchResponse(w, result, err)
+	s.ownerDispatchResponse(w, struct {
+		db.OwnerDispatchPreview
+		MaxFindingsPerBatch int `json:"max_findings_per_batch"`
+	}{result, maxOwnerDispatchBatch}, err)
 }
 
 func (s *Server) findingOwnerDispatch(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +95,10 @@ func (s *Server) findingOwnerDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.Sort(in.SelectedFindingIDs)
 	in.SelectedFindingIDs = slices.Compact(in.SelectedFindingIDs)
+	if len(in.SelectedFindingIDs) > maxOwnerDispatchBatch {
+		writeErr(w, 400, fmt.Sprintf("每批最多下发 %d 个漏洞，请按任务或收件人拆批", maxOwnerDispatchBatch))
+		return
+	}
 	result, err := pg.QueueOwnerDispatch(ctx, in)
 	s.ownerDispatchResponse(w, result, err)
 }
@@ -142,6 +152,10 @@ func validateOwnerDispatchScope(w http.ResponseWriter, in *db.OwnerDispatchScope
 	}
 	slices.Sort(in.TaskIDs)
 	in.TaskIDs = slices.Compact(in.TaskIDs)
+	if len(in.TaskIDs) > maxOwnerDispatchBatch {
+		writeErr(w, 400, fmt.Sprintf("每次最多选择 %d 个任务，请缩小下发范围", maxOwnerDispatchBatch))
+		return false
+	}
 	return true
 }
 

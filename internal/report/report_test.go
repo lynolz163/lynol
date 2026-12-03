@@ -515,3 +515,99 @@ func TestStockAgeUsesSevenAndThirtyDayBoundaries(t *testing.T) {
 		t.Fatalf("7/30 day buckets %v want [1 2 1]", counts)
 	}
 }
+
+func TestLateRecordedMilestonesVersionSealedDaysAndKeepSavedReports(t *testing.T) {
+	s, ctx := testStore(t)
+	dep := testDepartment(t, s, ctx)
+	now := time.Now()
+	from, _, _, _ := db.FindingReportPeriod("weekly", now)
+	discovered := from.Add(time.Hour)
+	dispatched := discovered.Add(24 * time.Hour)
+	feedback := discovered.Add(48 * time.Hour)
+	requested := discovered.Add(72 * time.Hour)
+	finding := int64(1800000) + dep
+	testEvent(t, s, ctx, finding, "discovered", "pending", discovered, &dep, 1, `{"severity":"high","vulnclass":"late milestone"}`)
+	testEvent(t, s, ctx, finding, "retest_requested", "", requested, &dep, 1, `{}`)
+	testEvent(t, s, ctx, finding, "status_changed", "fixed", requested.Add(time.Hour), &dep, 1, `{}`)
+	if err := s.Refresh(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.StoreReport(ctx, "weekly", now, db.FindingMetricsFilter{DepartmentID: &dep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frozen string
+	if err = s.DB.QueryRowContext(ctx, `SELECT md5(current_payload::text||previous_payload::text||source_snapshot_ids::text) FROM finding_reports WHERE id=$1`, saved).Scan(&frozen); err != nil {
+		t.Fatal(err)
+	}
+	stage := func(report db.FindingMetricsReport, key string) db.FindingDuration {
+		for _, duration := range report.Durations {
+			if duration.Key == key {
+				return duration
+			}
+		}
+		return db.FindingDuration{}
+	}
+	day := feedback.Format("2006-01-02")
+	before, err := s.Metrics(ctx, day, day, db.FindingMetricsFilter{DepartmentID: &dep})
+	if err != nil || stage(before, "development").Count != 0 {
+		t.Fatalf("unexpected initial development sample: %+v %v", before, err)
+	}
+	// Real manual/API/email milestones all use the journal's recorded source.
+	// Insert feedback first, then dispatch: the later addition must also rebuild
+	// the feedback day and the retest waiting sample on a subsequent day.
+	late := func(kind string, at time.Time) {
+		t.Helper()
+		id := testEvent(t, s, ctx, finding, kind, "", at, &dep, 1, `{}`)
+		if _, e := s.DB.ExecContext(ctx, `UPDATE finding_history SET source='recorded' WHERE id=$1`, id); e != nil {
+			t.Fatal(e)
+		}
+	}
+	late("developer_fixed", feedback)
+	if err = s.Refresh(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	late("dispatched", dispatched)
+	if err = s.Refresh(ctx, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Metrics(ctx, day, day, db.FindingMetricsFilter{DepartmentID: &dep})
+	development := stage(after, "development")
+	if err != nil || development.Count != 1 || development.Average == nil || *development.Average != 24 || after.SnapshotIDs[0] == before.SnapshotIDs[0] {
+		t.Fatalf("late dispatch missing from sealed feedback sample: %+v %v", after, err)
+	}
+	waitingDay := requested.Format("2006-01-02")
+	waiting, err := s.Metrics(ctx, waitingDay, waitingDay, db.FindingMetricsFilter{DepartmentID: &dep})
+	waitingDuration := stage(waiting, "waiting")
+	if err != nil || waitingDuration.Count != 1 || waitingDuration.Average == nil || *waitingDuration.Average != 24 {
+		t.Fatalf("late feedback missing from subsequent retest sample: %+v %v", waiting, err)
+	}
+	var retained, generations int
+	if err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM report.daily_snapshot WHERE day=$1::date`, day).Scan(&generations); err != nil || generations != 3 {
+		t.Fatalf("late milestones did not create distinct generations: %d %v", generations, err)
+	}
+	if err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM report.daily_snapshot WHERE id=ANY($1::bigint[])`, before.SnapshotIDs).Scan(&retained); err != nil || retained != len(before.SnapshotIDs) {
+		t.Fatalf("old snapshot removed: %d %v", retained, err)
+	}
+	if err = s.Refresh(ctx, now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM report.daily_snapshot WHERE day=$1::date`, day).Scan(&count); err != nil || count != generations {
+		t.Fatalf("already consumed journal entries regenerated sealed days: %d %v", count, err)
+	}
+	var unchanged string
+	if err = s.DB.QueryRowContext(ctx, `SELECT md5(current_payload::text||previous_payload::text||source_snapshot_ids::text) FROM finding_reports WHERE id=$1`, saved).Scan(&unchanged); err != nil || unchanged != frozen {
+		t.Fatalf("late milestones rewrote generated report: %v", err)
+	}
+	// A subsequently generated report sees the revised day heads.
+	monthlyAt := time.Date(feedback.Year(), feedback.Month()+1, 1, 0, 0, 0, 0, db.FindingMetricsLocation)
+	newReport, err := s.StoreReport(ctx, "monthly", monthlyAt, db.FindingMetricsFilter{DepartmentID: &dep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := (&db.DB{DB: s.DB}).GetFindingReport(ctx, newReport)
+	if err != nil || stage(*loaded.Current, "development").Count != 1 {
+		t.Fatalf("subsequent report omitted corrected duration: %+v %v", loaded, err)
+	}
+}

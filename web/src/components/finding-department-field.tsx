@@ -25,6 +25,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { clientRequestID } from "@/lib/client-request-id";
 import {
   type FindingPrimaryAsset,
   type OrgAssignmentPreview,
@@ -75,7 +76,7 @@ export function FindingDepartmentField({ finding, onSaved }: { finding: Finding;
     setDirectory(undefined);
     setPrimary(undefined);
     setLoading(true);
-    key.current = crypto.randomUUID();
+    key.current = clientRequestID();
     try {
       const [nextDirectory, nextPrimary] = await Promise.all([
         orgAPI.directory(),
@@ -135,7 +136,7 @@ export function FindingDepartmentField({ finding, onSaved }: { finding: Finding;
           label: "撤销",
           onClick: async () => {
             try {
-              await orgAssignmentAPI.undo(result.operation_id, crypto.randomUUID());
+              await orgAssignmentAPI.undo(result.operation_id, clientRequestID());
               onSaved();
               refreshOrganizationStatistics();
               toast.success("已撤销归属调整");
@@ -323,7 +324,7 @@ export function FindingDepartmentField({ finding, onSaved }: { finding: Finding;
                   onClick={() => {
                     setPreview(undefined);
                     setOverwrite(false);
-                    key.current = crypto.randomUUID();
+                    key.current = clientRequestID();
                     setError("");
                   }}
                 >

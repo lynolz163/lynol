@@ -62,9 +62,30 @@ func (emailChannel) Validate(cfg map[string]any) error {
 	return nil
 }
 
+// EmailRecipientResult records SMTP envelope and final DATA acceptance separately.
+type EmailRecipientResult struct {
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	State     string `json:"state"` // sent, rejected, or not_sent
+	Error     string `json:"error,omitempty"`
+	Retryable bool   `json:"retryable,omitempty"`
+}
+
+type EmailSendResult struct {
+	Delivered  int
+	Recipients []EmailRecipientResult
+}
+
 func (c emailChannel) Send(ctx context.Context, cfg map[string]any, m Message) (int, error) {
+	result, err := c.SendWithResults(ctx, cfg, m)
+	return result.Delivered, err
+}
+
+// SendWithResults permits accepted recipients to complete even when another
+// address is rejected. A partial success must never retry the whole envelope.
+func (c emailChannel) SendWithResults(ctx context.Context, cfg map[string]any, m Message) (result EmailSendResult, err error) {
 	if err := c.Validate(cfg); err != nil {
-		return 0, Permanent(err)
+		return result, Permanent(err)
 	}
 	host := cfgString(cfg, "host")
 	port := cfgInt(cfg, "port")
@@ -88,13 +109,13 @@ func (c emailChannel) Send(ctx context.Context, cfg map[string]any, m Message) (
 
 	msg, err := buildEmailMessage(from, to, cc, m)
 	if err != nil {
-		return 0, Permanent(err)
+		return result, Permanent(err)
 	}
 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	client, err := emailDial(ctx, addr, host, implicitTLS)
 	if err != nil {
-		return 0, err
+		return result, err
 	}
 	defer client.Close()
 
@@ -102,7 +123,7 @@ func (c emailChannel) Send(ctx context.Context, cfg map[string]any, m Message) (
 	if !implicitTLS {
 		if ok, _ := client.Extension("STARTTLS"); ok {
 			if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
-				return 0, fmt.Errorf("STARTTLS 失败: %w", err)
+				return result, fmt.Errorf("STARTTLS 失败: %w", err)
 			}
 		}
 	}
@@ -112,33 +133,66 @@ func (c emailChannel) Send(ctx context.Context, cfg map[string]any, m Message) (
 			// 这是**正确**的安全行为，不能绕过，但需要把原因翻译清楚——
 			// 否则使用者只会看到「unencrypted connection」而不知道该怎么办。
 			if strings.Contains(err.Error(), "unencrypted connection") {
-				return 0, Permanent(fmt.Errorf("拒发凭据：连接未加密。请启用 TLS，或改用 465 端口(隐式 TLS)，或把「启用 TLS」勾上 (%w)", err))
+				return result, Permanent(fmt.Errorf("拒发凭据：连接未加密。请启用 TLS，或改用 465 端口(隐式 TLS)，或把「启用 TLS」勾上 (%w)", err))
 			}
-			return 0, Permanent(fmt.Errorf("SMTP 认证失败: %w", err))
+			return result, Permanent(fmt.Errorf("SMTP 认证失败: %w", err))
 		}
 	}
 	if err := client.Mail(from); err != nil {
-		return 0, smtpStageError(fmt.Sprintf("发件人 %s 被拒", from), err)
+		return result, smtpStageError(fmt.Sprintf("发件人 %s 被拒", from), err)
 	}
-	for _, rcpt := range append(to, cc...) {
-		if err := client.Rcpt(rcpt); err != nil {
-			return 0, smtpStageError(fmt.Sprintf("收件人 %s 被拒", rcpt), err)
+	acceptedPrimary := 0
+	var rejection error
+	for i, rcpt := range append(append([]string{}, to...), cc...) {
+		role := "to"
+		if i >= len(to) {
+			role = "cc"
 		}
+		item := EmailRecipientResult{Email: rcpt, Role: role, State: "not_sent"}
+		if err := client.Rcpt(rcpt); err != nil {
+			item.State = "rejected"
+			item.Error = err.Error()
+			code := smtpReplyCode(err.Error())
+			item.Retryable = code < 500
+			result.Recipients = append(result.Recipients, item)
+			stageErr := smtpStageError(fmt.Sprintf("收件人 %s 被拒", rcpt), err)
+			if code < 400 || code >= 600 {
+				return result, stageErr
+			}
+			// Keep any transient rejection retryable when no primary can receive.
+			if role == "to" && (rejection == nil || !IsPermanent(stageErr)) {
+				rejection = stageErr
+			}
+			continue
+		}
+		result.Recipients = append(result.Recipients, item)
+		if role == "to" {
+			acceptedPrimary++
+		}
+	}
+	if acceptedPrimary == 0 {
+		return result, rejection
 	}
 	w, err := client.Data()
 	if err != nil {
-		return 0, fmt.Errorf("SMTP DATA 失败: %w", err)
+		return result, fmt.Errorf("SMTP DATA 失败: %w", err)
 	}
 	if _, err := w.Write([]byte(msg)); err != nil {
-		return 0, fmt.Errorf("写入邮件正文失败: %w", err)
+		return result, fmt.Errorf("写入邮件正文失败: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return 0, fmt.Errorf("提交邮件失败: %w", err)
+		return result, fmt.Errorf("提交邮件失败: %w", err)
 	}
 	// Quit 失败不影响「邮件已被服务器接收」这个事实，因此忽略其错误。
 	_ = client.Quit()
-	// 邮件没有长度截断（HTML 正文全部发送），整批都算送达。
-	return len(m.Items), nil
+	// Only DATA acceptance turns accepted envelope addresses into sent results.
+	for i := range result.Recipients {
+		if result.Recipients[i].State == "not_sent" {
+			result.Recipients[i].State = "sent"
+		}
+	}
+	result.Delivered = len(m.Items)
+	return result, nil
 }
 
 // emailDial 建立 SMTP 连接。

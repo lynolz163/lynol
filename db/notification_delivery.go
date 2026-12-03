@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/notify"
 )
 
 // 本文件是投递任务的领取与状态流转。
@@ -48,6 +50,9 @@ type NotificationDelivery struct {
 	CreatedAt     time.Time       `json:"created_at"`
 	SentAt        *time.Time      `json:"sent_at,omitempty"`
 	Snapshot      json.RawMessage `json:"snapshot,omitempty"`
+
+	EmailRecipientResults []notify.EmailRecipientResult `json:"email_recipient_results,omitempty"`
+
 	// 联合加载的渲染上下文，不进 JSON（由 server 层组装 DTO）。
 	Channel *NotificationChannel `json:"-"`
 	// FindingID/EventKind 从事件带出，供历史列表直接跳转漏洞详情。
@@ -59,7 +64,7 @@ type NotificationDelivery struct {
 }
 
 const notificationDeliveryCols = `d.id, d.event_id, d.channel_id, d.state, d.attempts, d.next_attempt_at,
-       d.last_error, d.batch_id, d.created_at, d.sent_at`
+       d.last_error, d.batch_id, d.created_at, d.sent_at, d.email_recipient_results`
 
 // joinedDeliveryQuery 是投递行的统一读取形状：投递 + 事件快照 + 渠道配置。
 // 渲染一条消息三者缺一不可，分开查会写出三次往返。
@@ -72,19 +77,23 @@ JOIN notification_channels c ON c.id = d.channel_id`
 
 func scanNotificationDelivery(sc interface{ Scan(...any) error }) (*NotificationDelivery, error) {
 	var (
-		dl        NotificationDelivery
-		lastErr   sql.NullString
-		batchID   sql.NullInt64
-		sentAt    sql.NullTime
-		snapshot  []byte
-		eventKind string
-		channel   NotificationChannel
-		chEnabled bool
+		dl           NotificationDelivery
+		lastErr      sql.NullString
+		batchID      sql.NullInt64
+		sentAt       sql.NullTime
+		snapshot     []byte
+		emailResults []byte
+		eventKind    string
+		channel      NotificationChannel
+		chEnabled    bool
 	)
 	if err := sc.Scan(&dl.ID, &dl.EventID, &dl.ChannelID, &dl.State, &dl.Attempts, &dl.NextAttemptAt,
-		&lastErr, &batchID, &dl.CreatedAt, &sentAt,
+		&lastErr, &batchID, &dl.CreatedAt, &sentAt, &emailResults,
 		&snapshot, &eventKind, &dl.FindingID,
 		&channel.ID, &channel.Name, &channel.Kind, &chEnabled, &channel.Config, &channel.Mode, &channel.Filter, &channel.RatePerMin, &channel.OrgManaged); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(emailResults, &dl.EmailRecipientResults); err != nil {
 		return nil, err
 	}
 	dl.LastError = lastErr.String
@@ -282,7 +291,11 @@ func loadDeliveriesTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]*Notifica
 
 // MarkDeliveriesSent 把一批投递标记为已送达。
 func (d *DB) MarkDeliveriesSent(ctx context.Context, ids []int64) error {
-	ph, args := placeholders(2, ids)
+	return d.MarkDeliveriesSentWithEmailResults(ctx, ids, nil)
+}
+
+func (d *DB) MarkDeliveriesSentWithEmailResults(ctx context.Context, ids []int64, recipients []notify.EmailRecipientResult) error {
+	ph, args := placeholders(4, ids)
 	if len(args) == 0 {
 		return nil
 	}
@@ -291,8 +304,18 @@ func (d *DB) MarkDeliveriesSent(ctx context.Context, ids []int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	raw, _ := json.Marshal(recipients)
+	if recipients == nil {
+		raw = []byte("[]")
+	}
+	warning := ""
+	for _, recipient := range recipients {
+		if recipient.State == "rejected" {
+			warning += fmt.Sprintf("%s %s：%s；", recipient.Role, recipient.Email, recipient.Error)
+		}
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE notification_deliveries
-SET state=$1, sent_at=now(), last_error='' WHERE id IN (`+ph+`)`, append([]any{NotifyStateSent}, args...)...)
+SET state=$1, sent_at=now(), last_error=$2, email_recipient_results=$3 WHERE id IN (`+ph+`)`, append([]any{NotifyStateSent, truncateNotifyError(warning), raw}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -300,6 +323,20 @@ SET state=$1, sent_at=now(), last_error='' WHERE id IN (`+ph+`)`, append([]any{N
 		return err
 	}
 	return tx.Commit()
+}
+
+// RecordEmailRecipientResults keeps envelope rejections even when DATA fails.
+func (d *DB) RecordEmailRecipientResults(ctx context.Context, ids []int64, recipients []notify.EmailRecipientResult) error {
+	ph, args := placeholders(2, ids)
+	if len(args) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(recipients)
+	if err != nil {
+		return err
+	}
+	_, err = d.ExecContext(ctx, `UPDATE notification_deliveries SET email_recipient_results=$1 WHERE id IN (`+ph+`)`, append([]any{raw}, args...)...)
+	return err
 }
 
 // RescheduleDeliveries 把一批投递退回 pending 并推后重试时间。

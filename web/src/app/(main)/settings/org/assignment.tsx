@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { clientRequestID } from "@/lib/client-request-id";
 import {
   type OrgAPIError,
   type OrgAsset,
@@ -37,7 +38,7 @@ const changeEvent = "org-assignment-changed";
 function completedAssignment(operation: string, assigned: number, jobID: string) {
   if (jobID) observedJobs.add(jobID);
   let undoing = false;
-  const undoKey = crypto.randomUUID();
+  const undoKey = clientRequestID();
   const toastID = toast.success(`已划归 ${assigned} 个资产`, {
     duration: 8000,
     description: "8 秒内可撤销；有新事件的资产会追加反向划归，历史记录保留。",
@@ -312,7 +313,7 @@ export function OrgAssignment({
       setLastPreview(result);
       setOverwriteConfirmed(false);
       setBackdateConfirmed(false);
-      key.current = crypto.randomUUID();
+      key.current = clientRequestID();
     } catch (e) {
       const failure = e as OrgAPIError;
       setError(failure.message);
@@ -595,7 +596,7 @@ export function OrgAssignment({
                       if (event.target.checked && !rules.length)
                         setRules(
                           (lastPreview?.suggested_rules || []).map((rule) => ({
-                            key: crypto.randomUUID(),
+                            key: clientRequestID(),
                             rule: { ...rule, department_id: department || 0, business_line_id: line },
                           })),
                         );
@@ -668,7 +669,7 @@ export function OrgAssignment({
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        const rowKey = crypto.randomUUID();
+                        const rowKey = clientRequestID();
                         setRules((rows) => [
                           ...rows,
                           {

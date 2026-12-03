@@ -264,8 +264,11 @@ func (d *DB) MarkOwnerDispatchSentTx(ctx context.Context, tx *sql.Tx, deliveryID
 		for _, f := range r.findings {
 			ids = append(ids, f.ID)
 		}
+		if _, e := tx.ExecContext(ctx, `SELECT id FROM findings WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE`, ids); e != nil {
+			return e
+		}
 		milestones, e := tx.QueryContext(ctx, `SELECT f.id,f.status,f.created_at,f.dispatched_at,f.developer_fixed_at,`+findingRemediationCycleSQL+`
- FROM findings f WHERE f.id=ANY($1::bigint[]) ORDER BY f.id FOR UPDATE`, ids)
+ FROM findings f WHERE f.id=ANY($1::bigint[]) ORDER BY f.id`, ids)
 		if e != nil {
 			return e
 		}

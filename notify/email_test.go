@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // 本文件补齐邮件渠道的协议级测试。在此之前 email.Send 的覆盖率是 0——
@@ -24,7 +25,9 @@ type fakeSMTP struct {
 	ln net.Listener
 
 	// rcptReply 是 RCPT TO 的应答；默认 250。
-	rcptReply string
+	rcptReply   string
+	rcptReplies map[string]string
+	dataReply   string
 	// mailReply 是 MAIL FROM 的应答；默认 250。
 	mailReply string
 	// advertiseAuth 为 true 时在 EHLO 里声明支持 AUTH PLAIN。
@@ -85,6 +88,7 @@ func (f *fakeSMTP) serve() {
 		return
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	br := bufio.NewReader(conn)
 	w := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
 	w("220 fake.local ESMTP ready")
@@ -109,7 +113,13 @@ func (f *fakeSMTP) serve() {
 		case strings.HasPrefix(line, "MAIL FROM"):
 			w(f.mailReply)
 		case strings.HasPrefix(line, "RCPT TO"):
-			w(f.rcptReply)
+			reply := f.rcptReply
+			for address, value := range f.rcptReplies {
+				if strings.EqualFold(line, "RCPT TO:<"+address+">") {
+					reply = value
+				}
+			}
+			w(reply)
 		case strings.HasPrefix(line, "DATA"):
 			w("354 End data with <CR><LF>.<CR><LF>")
 			var sb strings.Builder
@@ -126,7 +136,11 @@ func (f *fakeSMTP) serve() {
 			f.mu.Lock()
 			f.data = sb.String()
 			f.mu.Unlock()
-			w("250 2.0.0 Ok: queued as FAKE1")
+			if f.dataReply != "" {
+				w(f.dataReply)
+			} else {
+				w("250 2.0.0 Ok: queued as FAKE1")
+			}
 		case strings.HasPrefix(line, "QUIT"):
 			w("221 2.0.0 Bye")
 			return

@@ -243,19 +243,28 @@ func (s *Server) generateDueFindingReports(ctx context.Context, now time.Time) e
 		if schedule.ScopeMode != "departments" || !db.FindingReportScheduleDue(schedule, now) {
 			continue
 		}
-		if !refreshed {
-			if err = store.Refresh(ctx, now); err != nil {
-				return err
-			}
-			refreshed = true
-		}
 		for _, department := range schedule.DepartmentIDs {
 			filter := schedule.Filter
 			filter.DepartmentID = &department
 			filter.AttributionVersion = 1
-			id, e := store.StoreReport(ctx, schedule.Kind, now, filter)
+			id, queued, e := store.ExistingReport(ctx, schedule.Kind, now, filter)
 			if e != nil {
 				return e
+			}
+			if queued {
+				continue
+			}
+			if id == 0 {
+				if !refreshed {
+					if e = store.Refresh(ctx, now); e != nil {
+						return e
+					}
+					refreshed = true
+				}
+				id, e = store.StoreReport(ctx, schedule.Kind, now, filter)
+				if e != nil {
+					return e
+				}
 			}
 			saved, e := s.m.pg.GetFindingReport(ctx, id)
 			if e != nil {

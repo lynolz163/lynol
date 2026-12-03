@@ -131,3 +131,55 @@ func TestFindingManualContactSchemaRepeatAndDelete(t *testing.T) {
 		t.Fatal("deleted finding write accepted", err)
 	}
 }
+
+func TestFindingManualContactSerializesWithArchiveFreeze(t *testing.T) {
+	d := taskDispatchDB(t)
+	task := taskDispatchTask(t, d)
+	id := taskDispatchFinding(t, d, task.ID, FindingPending, time.Now().Add(-time.Hour))
+	before, err := d.SetFindingManualContact(t.Context(), id, "原负责人", "old@example.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	if _, err = blocker.Exec(`SELECT id FROM tasks WHERE id=$1 FOR UPDATE`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	writer, pid := openSingleConnectionTestDB(t, testDSN(t))
+	done := make(chan error, 1)
+	go func() {
+		_, err := writer.SetFindingManualContact(t.Context(), id, "不应保存", "lost@example.invalid")
+		done <- err
+	}()
+	if err := waitForBackendBlock(d, pid, done); err != nil {
+		t.Fatal(err)
+	}
+	// Archiving owns the task lock; contacts cannot commit after its snapshot.
+	if _, err = blocker.Exec(`INSERT INTO task_archives(task_id,state) VALUES($1,'archiving')`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID) })
+	if err := blocker.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForMutationResult(done); !errors.Is(err, ErrTaskArchiveState) {
+		t.Fatalf("contact saved during archive: %v", err)
+	}
+	after, err := d.GetFindingManualContact(t.Context(), id)
+	if err != nil || after.Name != before.Name || after.Email != before.Email || !after.UpdatedAt.Equal(*before.UpdatedAt) {
+		t.Fatalf("archive changed contact: %+v %v", after, err)
+	}
+	var events int
+	if err := d.QueryRow(`SELECT count(*) FROM finding_history WHERE finding_id=$1 AND kind='manual_contact_changed'`, id).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("rejected save wrote history: %d %v", events, err)
+	}
+	if _, err := d.Exec(`UPDATE task_archives SET state='archive_failed' WHERE task_id=$1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SetFindingManualContact(t.Context(), id, "失败后可编辑", "retry@example.invalid"); err != nil {
+		t.Fatalf("failed archive incorrectly freezes contact: %v", err)
+	}
+}

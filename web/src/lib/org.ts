@@ -1,3 +1,5 @@
+import { clientRequestID } from "@/lib/client-request-id";
+
 import type { NotificationChannel, NotificationKind } from "./types";
 
 export type OrgKind = "department" | "business_line" | "person" | "dev_group" | "fallback";
@@ -180,7 +182,7 @@ export const orgAPI = {
     };
   },
   undo: (operation: string) =>
-    request<OrgChangeResult>(`/operations/${operation}/undo`, { idempotency_key: crypto.randomUUID() }),
+    request<OrgChangeResult>(`/operations/${operation}/undo`, { idempotency_key: clientRequestID() }),
   importPreview: (csv: string, department_id: number | null) =>
     request<OrgCSVPreview>("/people/import-preview", { csv, department_id }),
   importPeople: (csv: string, department_id: number | null, key: string) =>
@@ -258,7 +260,7 @@ export const orgAssetAPI = {
   sync: () =>
     request<{ synced: number; assigned: number; conflicts: number; operation_id: string; last_synced_at: string }>(
       "/assets/sync",
-      { idempotency_key: crypto.randomUUID() },
+      { idempotency_key: clientRequestID() },
     ),
   rules: () => request<{ items: OrgRule[]; config_revision: number }>("/rules"),
   saveRule: (rule: OrgRule, key: string) =>

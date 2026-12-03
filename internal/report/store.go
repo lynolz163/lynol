@@ -20,8 +20,9 @@ func date(t time.Time) time.Time {
 	return time.Date(x.Year(), x.Month(), x.Day(), 0, 0, 0, 0, db.FindingMetricsLocation)
 }
 
-// Refresh never replaces a sealed head during an ordinary refresh. Missing old
-// days get event totals with explicitly unknown stock, not fabricated snapshots.
+// Refresh keeps sealed generations unless a new recorded milestone or approved
+// attribution correction affects them. Old generations and saved reports remain
+// immutable. Missing old days have unknown stock, not fabricated snapshots.
 func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -46,7 +47,7 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 	if err = tx.QueryRowContext(ctx, `SELECT config_revision,(SELECT COALESCE(max(id),0) FROM finding_history) FROM org.sync_state WHERE singleton`).Scan(&revision, &watermark); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.finding_id,h.kind,h.old_status,h.new_status,h.occurred_at,h.recorded_at,h.metadata,
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.finding_id,h.kind,h.old_status,h.new_status,h.occurred_at,h.recorded_at,h.metadata,h.source,
  CASE WHEN c.id IS NOT NULL THEN c.asset_id ELSE h.asset_id END,
  CASE WHEN c.id IS NOT NULL THEN c.department_id ELSE h.department_id END,
  CASE WHEN c.id IS NOT NULL THEN c.business_line_id ELSE h.business_line_id END,
@@ -61,7 +62,7 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 	events := []event{}
 	for rows.Next() {
 		var e event
-		if err = rows.Scan(&e.ID, &e.FindingID, &e.Kind, &e.OldStatus, &e.NewStatus, &e.At, &e.Recorded, &e.Metadata, &e.AssetID, &e.DepartmentID, &e.LineID, &e.OwnerID, &e.Version, &e.Quality, &e.SLADays); err != nil {
+		if err = rows.Scan(&e.ID, &e.FindingID, &e.Kind, &e.OldStatus, &e.NewStatus, &e.At, &e.Recorded, &e.Metadata, &e.Source, &e.AssetID, &e.DepartmentID, &e.LineID, &e.OwnerID, &e.Version, &e.Quality, &e.SLADays); err != nil {
 			rows.Close()
 			return err
 		}
@@ -73,19 +74,20 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 		return err
 	}
 	type head struct {
-		ID     int64
-		Sealed bool
-		Known  bool
+		ID        int64
+		Watermark int64
+		Sealed    bool
+		Known     bool
 	}
 	heads := map[string]head{}
-	rows, err = tx.QueryContext(ctx, `SELECT h.day::text,h.snapshot_id,h.sealed_at IS NOT NULL,s.stock_known FROM report.daily_snapshot_head h JOIN report.daily_snapshot s ON s.id=h.snapshot_id`)
+	rows, err = tx.QueryContext(ctx, `SELECT h.day::text,h.snapshot_id,h.sealed_at IS NOT NULL,s.stock_known,s.source_history_watermark FROM report.daily_snapshot_head h JOIN report.daily_snapshot s ON s.id=h.snapshot_id`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var day string
 		var h head
-		if err = rows.Scan(&day, &h.ID, &h.Sealed, &h.Known); err != nil {
+		if err = rows.Scan(&day, &h.ID, &h.Sealed, &h.Known, &h.Watermark); err != nil {
 			rows.Close()
 			return err
 		}
@@ -96,7 +98,7 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	// Approved first-assignment corrections are the only history replacement path.
+	// Approved first-assignment corrections explicitly revise historical attribution.
 	corrections := map[string]string{}
 	var correctionCursor, correctionMax int64
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value::bigint FROM settings WHERE key='org_report_correction_watermark'),0),(SELECT COALESCE(max(id),0) FROM org.finding_event_attribution_correction)`).Scan(&correctionCursor, &correctionMax); err != nil {
@@ -135,10 +137,19 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 	}
 	states := map[int64]*state{}
 	cursor := 0
+	// The immutable journal is also the durable late-milestone register. A head's
+	// watermark tells us which recorded milestones it already included. Replaying
+	// a late dispatch can change a later feedback/retest duration as well, so all
+	// subsequent heads whose watermark predates it need a new generation.
+	var milestoneWatermark int64
 	scratch := &daily{Buckets: map[string]*bucket{}, QualityKnown: true}
 	for cursor < len(events) && events[cursor].At.Before(start) {
 		if err = replay(states, events[cursor], scratch); err != nil {
 			return err
+		}
+		e := events[cursor]
+		if e.Source != "backfill" && (e.Kind == "dispatched" || e.Kind == "developer_fixed") && e.ID > milestoneWatermark {
+			milestoneWatermark = e.ID
 		}
 		cursor++
 	}
@@ -154,6 +165,10 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 			if err = replay(states, events[cursor], &d); err != nil {
 				return err
 			}
+			e := events[cursor]
+			if e.Source != "backfill" && (e.Kind == "dispatched" || e.Kind == "developer_fixed") && e.ID > milestoneWatermark {
+				milestoneWatermark = e.ID
+			}
 			cursor++
 		}
 		h, exists := heads[key]
@@ -161,7 +176,8 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 			d.StockKnown = h.Known
 		}
 		correction := corrections[key]
-		if exists && h.Sealed && correction == "" {
+		lateMilestone := exists && milestoneWatermark > h.Watermark
+		if exists && h.Sealed && correction == "" && !lateMilestone {
 			continue
 		}
 		// A day missed while the server was stopped has no trusted stock snapshot.
@@ -217,7 +233,7 @@ func (s *Store) Refresh(ctx context.Context, now time.Time) error {
 		if !day.Equal(today) {
 			sealed = now
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO report.daily_snapshot_head(day,snapshot_id,sealed_at) VALUES($1::date,$2,$3) ON CONFLICT(day) DO UPDATE SET snapshot_id=EXCLUDED.snapshot_id,sealed_at=EXCLUDED.sealed_at WHERE report.daily_snapshot_head.sealed_at IS NULL OR $4::uuid IS NOT NULL`, key, d.ID, sealed, correctionID); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO report.daily_snapshot_head(day,snapshot_id,sealed_at) VALUES($1::date,$2,$3) ON CONFLICT(day) DO UPDATE SET snapshot_id=EXCLUDED.snapshot_id,sealed_at=EXCLUDED.sealed_at WHERE report.daily_snapshot_head.sealed_at IS NULL OR $4::uuid IS NOT NULL OR $5`, key, d.ID, sealed, correctionID, lateMilestone); err != nil {
 			return err
 		}
 	}

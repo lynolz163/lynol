@@ -35,7 +35,10 @@ func (d *DB) SetFindingManualContact(ctx context.Context, id int64, name, email 
 		return before, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, findingManualContactQuery+` FOR UPDATE OF f`, id).Scan(&before.Name, &before.Email, &before.UpdatedAt)
+	if err := LockFindingEvidenceTx(tx, id, nil); err != nil {
+		return before, err
+	}
+	err = tx.QueryRowContext(ctx, findingManualContactQuery, id).Scan(&before.Name, &before.Email, &before.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return before, ErrFindingNotFound
 	}

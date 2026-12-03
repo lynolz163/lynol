@@ -107,7 +107,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
               <TableHead className="w-40">渠道</TableHead>
               <TableHead className="w-24">状态</TableHead>
               <TableHead className="w-16">尝试</TableHead>
-              <TableHead>错误</TableHead>
+              <TableHead>投递结果 / 错误</TableHead>
               <TableHead className="w-20" />
             </TableRow>
           </TableHeader>
@@ -150,7 +150,20 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">{d.attempts}</TableCell>
-                  <TableCell className="text-muted-foreground max-w-md text-xs break-all">{d.last_error}</TableCell>
+                  <TableCell className="text-muted-foreground max-w-md text-xs break-all">
+                    {d.email_recipient_results?.length ? (
+                      <details>
+                        <summary className="cursor-pointer">{d.email_recipient_results.filter((r) => r.state === "sent").length} 人已接受
+                          {d.email_recipient_results.some((r) => r.state !== "sent") && <span className="text-amber-700"> · 部分地址未送达</span>}
+                        </summary>
+                        <ul className="mt-2 space-y-1">
+                          {d.email_recipient_results.map((r, i) => <li key={`${r.email}-${i}`}>{r.role === "to" ? "收件人" : "抄送"} {r.email} · {r.state === "sent" ? "邮件服务器已接受" : r.state === "rejected" ? "地址被拒收" : "正文未提交"}{r.error && `：${r.error}`}</li>)}
+                        </ul>
+                        {d.state !== "sent" && d.last_error && <p className="mt-2 text-destructive">{d.last_error}</p>}
+                        {d.state === "sent" && d.last_error && <p className="mt-2">请修正未送达地址后单独补发；已接受的地址不会自动重复发送。</p>}
+                      </details>
+                    ) : d.last_error}
+                  </TableCell>
                   <TableCell>
                     {/* 只有失败/跳过的才给重发入口：已送达的重发会造成重复推送。 */}
                     {(d.state === "failed" || (d.state === "skipped" && d.event_kind !== "finding_owner_dispatch")) && (

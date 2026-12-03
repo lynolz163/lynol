@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -20,6 +22,34 @@ func TestOwnerDispatchAPIAuthenticationAndValidation(t *testing.T) {
 		if w.Code != 401 {
 			t.Fatalf("unauth %s %s -> %d", route.method, route.path, w.Code)
 		}
+	}
+}
+
+func TestOwnerDispatchBatchFitsRequestLimit(t *testing.T) {
+	in := db.OwnerDispatchConfirm{
+		OwnerDispatchScope: db.OwnerDispatchScope{Scope: "tasks", ChannelID: math.MaxInt64},
+		Fingerprint:        strings.Repeat("a", 64), RequestKey: strings.Repeat("k", 128),
+	}
+	for i := range maxOwnerDispatchBatch {
+		in.TaskIDs = append(in.TaskIDs, math.MaxInt64-int64(i))
+		in.SelectedFindingIDs = append(in.SelectedFindingIDs, math.MaxInt64-int64(i))
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) >= maxConversationRequestBytes {
+		t.Fatalf("supported batch is %d bytes, exceeding request limit %d", len(raw), maxConversationRequestBytes)
+	}
+	w := httptest.NewRecorder()
+	var decoded db.OwnerDispatchConfirm
+	if !decodeConversationRequest(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(raw))), &decoded) || !validateOwnerDispatchScope(w, &decoded.OwnerDispatchScope) {
+		t.Fatalf("maximum supported batch rejected: %d %s", w.Code, w.Body.String())
+	}
+	decoded.TaskIDs = append(decoded.TaskIDs, 1)
+	w = httptest.NewRecorder()
+	if validateOwnerDispatchScope(w, &decoded.OwnerDispatchScope) || w.Code != 400 || !strings.Contains(w.Body.String(), "1000") {
+		t.Fatalf("oversized task scope accepted: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -63,7 +93,22 @@ func TestOwnerDispatchAPIPreviewConfirmHistory(t *testing.T) {
 	if err = json.Unmarshal(res.Body.Bytes(), &preview); err != nil || res.Code != 200 || preview.Eligible != 1 || len(preview.Groups) != 1 {
 		t.Fatal("preview", res.Code, res.Body.String(), err)
 	}
+	var limits struct {
+		MaxFindingsPerBatch int `json:"max_findings_per_batch"`
+	}
+	if err = json.Unmarshal(res.Body.Bytes(), &limits); err != nil || limits.MaxFindingsPerBatch != maxOwnerDispatchBatch {
+		t.Fatalf("preview batch limit missing: %s", res.Body.String())
+	}
 	in := db.OwnerDispatchConfirm{OwnerDispatchScope: scope, Fingerprint: preview.Fingerprint, RequestKey: fmt.Sprintf("api-dispatch-%d", finding.FindingID), SelectedFindingIDs: []int64{finding.FindingID}}
+	oversized := in
+	oversized.SelectedFindingIDs = make([]int64, maxOwnerDispatchBatch+1)
+	for i := range oversized.SelectedFindingIDs {
+		oversized.SelectedFindingIDs[i] = int64(i + 1)
+	}
+	raw, _ = json.Marshal(oversized)
+	if rejected := request("POST", "/api/finding-owner-dispatch", string(raw)); rejected.Code != 400 || !strings.Contains(rejected.Body.String(), "每批最多下发 1000") {
+		t.Fatalf("oversized batch should have actionable validation, not 413: %d %s", rejected.Code, rejected.Body.String())
+	}
 	raw, _ = json.Marshal(in)
 	res = request("POST", "/api/finding-owner-dispatch", string(raw))
 	var batch db.OwnerDispatchBatch

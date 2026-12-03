@@ -1388,6 +1388,7 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     sent_at     TIMESTAMPTZ
 );
+ALTER TABLE notification_deliveries ADD COLUMN IF NOT EXISTS email_recipient_results JSONB NOT NULL DEFAULT '[]';
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_due
     ON notification_deliveries(next_attempt_at) WHERE state='pending';
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_history

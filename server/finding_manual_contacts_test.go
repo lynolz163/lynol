@@ -78,3 +78,26 @@ func TestFindingManualContactRequiresAdministratorSession(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingManualContactArchiveConflict(t *testing.T) {
+	if os.Getenv("ARTEX_PG_DSN") == "" {
+		t.Skip("manual contact integration requires explicit ARTEX_PG_DSN")
+	}
+	s, finding, request := trafficEvidenceServer(t)
+	path := fmt.Sprintf("/api/exploration/findings/%d/manual-contact", finding.FindingID)
+	if result := request("PUT", path, `{"name":"原负责人","email":"old@example.invalid"}`); result.Code != 200 {
+		t.Fatal(result.Code, result.Body.String())
+	}
+	if _, err := s.m.pg.Exec(`INSERT INTO task_archives(task_id,state) SELECT task_id,'archiving' FROM findings WHERE id=$1`, finding.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	result := request("PUT", path, `{"name":"不应保存","email":"lost@example.invalid"}`)
+	if result.Code != 409 || !strings.Contains(result.Body.String(), "归档") {
+		t.Fatalf("archive conflict %d %s", result.Code, result.Body.String())
+	}
+	result = request("GET", path, "")
+	var got db.FindingManualContact
+	if err := json.Unmarshal(result.Body.Bytes(), &got); err != nil || result.Code != 200 || got.Name != "原负责人" {
+		t.Fatalf("archive changed readable contact: %d %s %v", result.Code, result.Body.String(), err)
+	}
+}

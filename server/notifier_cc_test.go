@@ -121,7 +121,7 @@ func TestFindingNotificationUsesCurrentOwnerAndGroupCC(t *testing.T) {
 
 // This receiver accepts only the expected local messages, with socket deadlines
 // and cleanup waiting for its goroutine. It cannot connect to an external SMTP.
-func notificationSMTPReceiver(t *testing.T, count int) (string, int, <-chan string) {
+func notificationSMTPReceiver(t *testing.T, count int, rejected ...string) (string, int, <-chan string) {
 	t.Helper()
 	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {
@@ -149,6 +149,18 @@ func notificationSMTPReceiver(t *testing.T, count int) (string, int, <-chan stri
 				line = strings.TrimSpace(line)
 				if strings.HasPrefix(line, "EHLO") || strings.HasPrefix(line, "HELO") {
 					write("250 isolated.example")
+					continue
+				}
+
+				reject := false
+				for _, address := range rejected {
+					if strings.EqualFold(line, "RCPT TO:<"+address+">") {
+						reject = true
+						break
+					}
+				}
+				if reject {
+					write("550 5.1.1 User unknown")
 					continue
 				}
 				if line == "DATA" {
@@ -253,5 +265,57 @@ func TestFindingNotificationDigestSeparatesBusinessLinesAndGlobalRecipients(t *t
 	var sent int
 	if err := f.n.pg.QueryRowContext(f.ctx, `SELECT count(*) FROM notification_deliveries WHERE channel_id=$1 AND state='sent'`, f.channel.ID).Scan(&sent); err != nil || sent != 3 {
 		t.Fatalf("sent=%d err=%v", sent, err)
+	}
+}
+
+func TestNotificationRejectedCCKeepsPrimarySentAndRecordsRecipients(t *testing.T) {
+	f := newNotificationCCFixture(t)
+	t.Setenv(notify.AllowLocalTargetsEnv, "1")
+	bad := "inactive-mailbox@example.invalid"
+	host, port, messages := notificationSMTPReceiver(t, 1, bad)
+	cfg := map[string]any{"host": host, "port": port, "from": "artex@example.invalid", "to": []any{f.head.Email}, "cc": []any{bad, f.next.Email}}
+	raw, _ := json.Marshal(cfg)
+	enabled := true
+	f.channel.Config = raw
+	f.channel.Enabled = &enabled
+	f.channel.Mode = db.NotifyModeRealtime
+	if _, err := f.n.pg.SaveNotificationChannel(f.ctx, f.channel); err != nil {
+		t.Fatal(err)
+	}
+	event, err := f.n.pg.AddNotificationEvent(f.ctx, notify.EventFindingCreated, 0, notify.Snapshot{Kind: notify.EventFindingCreated, Name: "partial CC acceptance", Severity: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err = f.n.pg.QueryRowContext(f.ctx, `INSERT INTO notification_deliveries(event_id,channel_id) VALUES($1,$2) RETURNING id`, event, f.channel.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	f.n.stepRealtime(f.ctx, f.channel, 1, "")
+	select {
+	case body := <-messages:
+		if !strings.Contains(body, "To: "+f.head.Email) {
+			t.Fatal("primary missing")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("primary did not receive message")
+	}
+	rows, _, err := f.n.pg.ListNotificationDeliveries(f.ctx, db.NotificationDeliveryFilter{ChannelID: f.channel.ID}, 1, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("delivery history: %v %v", rows, err)
+	}
+	result := rows[0]
+	if result.State != db.NotifyStateSent || result.SentAt == nil || !strings.Contains(result.LastError, bad) || len(result.EmailRecipientResults) != 3 {
+		t.Fatalf("partial results not persisted: %+v", result)
+	}
+	if result.EmailRecipientResults[0].State != "sent" || result.EmailRecipientResults[1].State != "rejected" || result.EmailRecipientResults[2].State != "sent" {
+		t.Fatalf("wrong recipient outcome: %+v", result.EmailRecipientResults)
+	}
+	dto := toNotifyDeliveryDTO(result)
+	if len(dto.EmailRecipientResults) != 3 {
+		t.Fatal("API omitted recipient outcomes")
+	}
+	claimed, err := f.n.pg.ClaimRealtimeDeliveries(f.ctx, f.channel.ID, 1, time.Second)
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("partial success would resend primary: %v %v", claimed, err)
 	}
 }

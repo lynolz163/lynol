@@ -27,6 +27,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { clientRequestID } from "@/lib/client-request-id";
 import { type OrgCommand, type OrgDirectory, type OrgImpact, type OrgScope, orgAPI } from "@/lib/org";
 import { refreshOrganizationStatistics } from "@/lib/org-statistics";
 import type { Finding } from "@/lib/types";
@@ -84,7 +85,7 @@ export function FindingOwnerField({ finding, onSaved }: { finding: Finding; onSa
     setConfirmation(undefined);
     setScope("future_findings");
     setOtherDepartments(false);
-    requestKey.current = crypto.randomUUID();
+    requestKey.current = clientRequestID();
     try {
       const current = await orgAPI.directory();
       setDirectory(current);
@@ -237,7 +238,7 @@ export function FindingOwnerField({ finding, onSaved }: { finding: Finding; onSa
                       .map((person) => ({ id: person.id, name: person.name, detail: person.email }))}
                     onChange={(ids) => {
                       setSelected(ids[0] ?? null);
-                      requestKey.current = crypto.randomUUID();
+                      requestKey.current = clientRequestID();
                       setError("");
                     }}
                     disabled={saving || !directory?.can_edit || !target.active}
@@ -268,7 +269,7 @@ export function FindingOwnerField({ finding, onSaved }: { finding: Finding; onSa
                     value={scope}
                     onValueChange={(value: OrgScope) => {
                       setScope(value);
-                      requestKey.current = crypto.randomUUID();
+                      requestKey.current = clientRequestID();
                     }}
                     disabled={saving}
                   >

@@ -1,5 +1,7 @@
 import { http } from "@/lib/api";
 
+export const OWNER_DISPATCH_BATCH_LIMIT = 1000;
+
 export interface OwnerDispatchScope {
   scope: "tasks" | "all_open";
   task_ids: number[];
@@ -21,6 +23,7 @@ export interface OwnerDispatchFinding {
 }
 
 export interface OwnerDispatchPreview extends OwnerDispatchScope {
+  max_findings_per_batch: number;
   fingerprint: string;
   total: number;
   eligible: number;

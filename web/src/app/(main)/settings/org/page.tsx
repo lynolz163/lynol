@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { clientRequestID } from "@/lib/client-request-id";
 import {
   type OrgAPIError,
   type OrgAudit,
@@ -282,7 +283,7 @@ export default function OrgPage() {
         .map(notificationPayload),
       shared_channel_confirmed_ids,
       scope: "future_findings",
-      idempotency_key: crypto.randomUUID(),
+      idempotency_key: clientRequestID(),
     };
   }
   function showErrors(errors: Record<string, string>, child = false) {
@@ -454,7 +455,7 @@ export default function OrgPage() {
         data: { owner_id: fallback },
         scope: "all_open",
         confirm_impact: true,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: clientRequestID(),
       });
       await load(true);
       refreshOrganizationStatistics();
@@ -475,7 +476,7 @@ export default function OrgPage() {
     try {
       setCSVPreview(await orgAPI.importPreview(text, csvDepartment));
       setCSVStep(3);
-      setCSVKey(crypto.randomUUID());
+      setCSVKey(clientRequestID());
     } catch (e) {
       setCSVError((e as Error).message);
     } finally {

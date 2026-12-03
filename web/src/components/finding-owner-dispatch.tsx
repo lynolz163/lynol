@@ -33,7 +33,9 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { clientRequestID } from "@/lib/client-request-id";
 import {
+  OWNER_DISPATCH_BATCH_LIMIT,
   type OwnerDispatchBatch,
   type OwnerDispatchOptions,
   type OwnerDispatchPreview,
@@ -76,6 +78,7 @@ export function FindingOwnerDispatch({
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [recipientSearch, setRecipientSearch] = useState("");
+  const [batchPage, setBatchPage] = useState(0);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [confirmation, setConfirmation] = useState<"send" | "retry" | null>(null);
@@ -181,12 +184,14 @@ export function FindingOwnerDispatch({
         new Set(
           result.groups
             .flatMap((group) => group.findings.map((finding) => finding.id))
-            .filter((findingID) => !initial.size || initial.has(findingID)),
+            .filter((findingID) => !initial.size || initial.has(findingID))
+            .slice(0, result.max_findings_per_batch ?? OWNER_DISPATCH_BATCH_LIMIT),
         ),
       );
       setExpanded(new Set());
       setRecipientSearch("");
-      requestKey.current = crypto.randomUUID();
+      setBatchPage(0);
+      requestKey.current = clientRequestID();
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -195,14 +200,16 @@ export function FindingOwnerDispatch({
   }
 
   function selectFindings(ids: number[], checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const findingID of ids) {
-        if (checked) next.add(findingID);
-        else next.delete(findingID);
-      }
-      return next;
-    });
+    const next = new Set(selected);
+    for (const findingID of ids) {
+      if (checked) next.add(findingID);
+      else next.delete(findingID);
+    }
+    if (next.size > batchLimit) {
+      toast.error(`每批最多 ${batchLimit} 个漏洞，请用“选择本批”分批下发。`);
+      return;
+    }
+    setSelected(next);
   }
 
   const chosenGroups =
@@ -211,6 +218,15 @@ export function FindingOwnerDispatch({
     preview?.groups.filter((group) =>
       `${group.name} ${group.email}`.toLowerCase().includes(recipientSearch.trim().toLowerCase()),
     ) ?? [];
+  const batchLimit = preview?.max_findings_per_batch ?? OWNER_DISPATCH_BATCH_LIMIT;
+  const visibleFindingIDs = visibleGroups.flatMap((group) => group.findings.map((finding) => finding.id));
+  const batchCount = Math.max(1, Math.ceil(visibleFindingIDs.length / batchLimit));
+  let selectionLabel = recipientSearch.trim() ? "仅选搜索结果" : "全选";
+  if (batchCount > 1) selectionLabel = "选择本批";
+  function chooseBatch(page: number) {
+    setBatchPage(page);
+    setSelected(new Set(visibleFindingIDs.slice(page * batchLimit, (page + 1) * batchLimit)));
+  }
   const failedRecipients = batch?.recipients.filter((recipient) => recipient.state === "failed") ?? [];
   const confirmRecipients = confirmation === "retry" ? failedRecipients : chosenGroups;
 
@@ -358,14 +374,18 @@ export function FindingOwnerDispatch({
                                   id={`${id}-task-${item.id}`}
                                   checked={taskIDs.has(item.id)}
                                   disabled={previewLoading}
-                                  onCheckedChange={(checked) =>
+                                  onCheckedChange={(checked) => {
+                                    if (checked === true && taskIDs.size >= OWNER_DISPATCH_BATCH_LIMIT) {
+                                      toast.error(`每次最多选择 ${OWNER_DISPATCH_BATCH_LIMIT} 个任务，请缩小范围。`);
+                                      return;
+                                    }
                                     setTaskIDs((current) => {
                                       const next = new Set(current);
                                       if (checked === true) next.add(item.id);
                                       else next.delete(item.id);
                                       return next;
-                                    })
-                                  }
+                                    });
+                                  }}
                                 />
                                 <span className="min-w-0 flex-1 truncate">{item.name || `任务 #${item.id}`}</span>
                                 <span className="text-muted-foreground text-xs">#{item.id}</span>
@@ -428,6 +448,9 @@ export function FindingOwnerDispatch({
                         预览后优先勾选列表中已选的 {initialFindingIds.length} 个漏洞，可继续调整。
                       </p>
                     )}
+                    <p className="text-muted-foreground text-xs">
+                      每批最多 {OWNER_DISPATCH_BATCH_LIMIT} 个漏洞。可按任务缩小范围，或在预览中按收件人分批选择。
+                    </p>
                   </>
                 )}
                 {preview && (
@@ -453,25 +476,26 @@ export function FindingOwnerDispatch({
                           · {options?.channels.find((channel) => channel.id === preview.channel_id)?.name}
                         </p>
                       </div>
-                      <Badge variant="outline">每人一封</Badge>
+                      <Badge variant="outline">每批每人一封</Badge>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Input
                         aria-label="搜索收件人"
                         placeholder="搜索负责人或邮箱"
                         value={recipientSearch}
-                        onChange={(event) => setRecipientSearch(event.target.value)}
+                        className="min-w-48 flex-1"
+                        onChange={(event) => {
+                          setRecipientSearch(event.target.value);
+                          setBatchPage(0);
+                        }}
                       />
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          setSelected(
-                            new Set(visibleGroups.flatMap((group) => group.findings.map((finding) => finding.id))),
-                          )
-                        }
+                        disabled={!visibleFindingIDs.length}
+                        onClick={() => chooseBatch(batchPage)}
                       >
-                        {recipientSearch.trim() ? "仅选搜索结果" : "全选"}
+                        {selectionLabel}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
                         清空
@@ -479,7 +503,42 @@ export function FindingOwnerDispatch({
                     </div>
                     {recipientSearch && (
                       <p className="text-muted-foreground text-xs">
-                        搜索只改变展示。点击“仅选搜索结果”，即可只发送给搜索到的负责人。
+                        搜索只改变展示。点击“{selectionLabel}”，即可只发送给搜索到的负责人。
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <p className="text-muted-foreground">
+                        每批最多 {batchLimit} 个漏洞
+                        {visibleFindingIDs.length > batchLimit &&
+                          ` · 当前范围共 ${visibleFindingIDs.length} 个，分 ${batchCount} 批选择`}
+                      </p>
+                      {batchCount > 1 && (
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={batchPage === 0}
+                            onClick={() => chooseBatch(batchPage - 1)}
+                          >
+                            上一批
+                          </Button>
+                          <span>
+                            第 {batchPage + 1} / {batchCount} 批
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={batchPage + 1 === batchCount}
+                            onClick={() => chooseBatch(batchPage + 1)}
+                          >
+                            下一批
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    {batchCount > 1 && (
+                      <p className="text-muted-foreground text-xs">
+                        每批单独确认发送；本批加入队列后，可重新预览并选择下一批。
                       </p>
                     )}
                     <div className="max-h-[50vh] overflow-y-auto rounded-lg border">

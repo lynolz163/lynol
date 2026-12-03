@@ -28,6 +28,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { clientRequestID } from "@/lib/client-request-id";
 import { type FindingPrimaryAsset, orgAPI, orgFindingAssetAPI } from "@/lib/org";
 import { refreshOrganizationStatistics } from "@/lib/org-statistics";
 import type { Finding } from "@/lib/types";
@@ -58,7 +59,7 @@ export function FindingAttributionCard({ finding, onSaved }: { finding: Finding;
     setLoading(true);
     setError("");
     setData(undefined);
-    requestKey.current = crypto.randomUUID();
+    requestKey.current = clientRequestID();
     try {
       const [asset, directory] = await Promise.all([
         orgFindingAssetAPI.get(finding.finding_id ?? finding.id),
@@ -170,7 +171,7 @@ export function FindingAttributionCard({ finding, onSaved }: { finding: Finding;
                       value={selected}
                       onValueChange={(value) => {
                         setSelected(value);
-                        requestKey.current = crypto.randomUUID();
+                        requestKey.current = clientRequestID();
                       }}
                       disabled={!canEdit || saving || data.candidates.length === 0}
                     >
@@ -189,9 +190,7 @@ export function FindingAttributionCard({ finding, onSaved }: { finding: Finding;
                       <p className="text-muted-foreground text-xs">暂无可选关联资产，请先在来源任务中补充资产关联。</p>
                     )}
                     {!canEdit && <p className="text-muted-foreground text-xs">需要管理员权限才能更改主资产。</p>}
-                    <p className="text-muted-foreground text-xs">
-                      确认主资产后，可在详情右侧设置归属部门和负责人。
-                    </p>
+                    <p className="text-muted-foreground text-xs">确认主资产后，可在详情右侧设置归属部门和负责人。</p>
                   </div>
                 ) : null}
                 {error && (

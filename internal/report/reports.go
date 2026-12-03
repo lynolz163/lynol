@@ -121,6 +121,18 @@ func (s *Store) DevelopmentGroupCC(ctx context.Context, department int64, busine
 	return cc, rows.Err()
 }
 
+// ExistingReport finds the immutable report for this exact schedule occurrence.
+// A stored but unqueued report can retry delivery without replaying statistics.
+func (s *Store) ExistingReport(ctx context.Context, kind string, now time.Time, f db.FindingMetricsFilter) (id int64, queued bool, err error) {
+	f.AttributionVersion = 1
+	from, _, _, _ := db.FindingReportPeriod(kind, now)
+	err = s.DB.QueryRowContext(ctx, `SELECT id,event_id IS NOT NULL FROM finding_reports WHERE kind=$1 AND period_start=$2::date AND filter=$3::jsonb`, kind, from.Format("2006-01-02"), jsonValue(f)).Scan(&id, &queued)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	return
+}
+
 func (s *Store) StoreReport(ctx context.Context, kind string, now time.Time, f db.FindingMetricsFilter) (int64, error) {
 	if err := ValidateFilter(f); err != nil {
 		return 0, err

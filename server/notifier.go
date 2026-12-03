@@ -399,7 +399,23 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 	// 单次投递设上限，避免某个渠道卡住把这一轮剩余渠道全部拖住。
 	sendCtx, cancel := context.WithTimeout(ctx, notifySendTimeout)
 	defer cancel()
-	delivered, err := channel.Send(sendCtx, cfg, msg)
+	var delivered int
+	var err error
+	var emailRecipients []notify.EmailRecipientResult
+	if sender, ok := channel.(interface {
+		SendWithResults(context.Context, map[string]any, notify.Message) (notify.EmailSendResult, error)
+	}); ok {
+		var result notify.EmailSendResult
+		result, err = sender.SendWithResults(sendCtx, cfg, msg)
+		delivered, emailRecipients = result.Delivered, result.Recipients
+	} else {
+		delivered, err = channel.Send(sendCtx, cfg, msg)
+	}
+	if err != nil && len(emailRecipients) > 0 {
+		if saveErr := n.pg.RecordEmailRecipientResults(ctx, deliveryIDs(deliveries), emailRecipients); saveErr != nil {
+			log.Printf("[notify] 保存邮件收件人结果失败: %v", saveErr)
+		}
+	}
 	if err == nil && msg.OwnerDispatch != nil {
 		// An owner-dispatch delivery contains one complete email, with many
 		// findings. The SMTP adapter reports item count; the queue counts emails.
@@ -418,7 +434,7 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 			delivered = len(deliveries)
 		}
 		sent, rest := deliveries[:delivered], deliveries[delivered:]
-		if err := n.pg.MarkDeliveriesSent(ctx, deliveryIDs(sent)); err != nil {
+		if err := n.pg.MarkDeliveriesSentWithEmailResults(ctx, deliveryIDs(sent), emailRecipients); err != nil {
 			log.Printf("[notify] 标记已送达失败 channel=%s ids=%v: %v", channel.Kind(), deliveryIDs(sent), err)
 		}
 		if len(rest) > 0 {
