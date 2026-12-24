@@ -1,5 +1,5 @@
--- Organization governance additive schema; applied after legacy ARTEX schemas.
--- Target PostgreSQL 16. Run AFTER existing ARTEX / finding_history / reports schemas.
+-- Organization governance additive schema; applied after legacy lynol schemas.
+-- Target PostgreSQL 16. Run AFTER existing lynol / finding_history / reports schemas.
 -- Namespaced, additive, idempotent. No data backfill, DROP, DELETE or legacy DML.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE SCHEMA IF NOT EXISTS org;

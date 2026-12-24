@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { TablePagination } from "@/components/table-pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import {
@@ -50,14 +51,18 @@ export function FindingReportsPanel({
   const [historyKind, setHistoryKind] = useState("all");
   const [schedules, setSchedules] = useState<FindingReportSchedule[]>([]);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
-  const [reports, setReports] = useState<SavedFindingReport[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(20);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [history, setHistory] = useState<{ items: SavedFindingReport[]; total: number }>();
+  const [historyError, setHistoryError] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [departmentQuery, setDepartmentQuery] = useState("");
   useEffect(() => {
     let active = true;
-    Promise.all([api.findingReportSchedules(), api.notifyChannels(), api.findingReports()]).then(
-      ([s, c, r]) => {
+    Promise.all([api.findingReportSchedules(), api.notifyChannels()]).then(
+      ([s, c]) => {
         if (active) {
           setSchedules(
             s.items.map((schedule) =>
@@ -67,7 +72,6 @@ export function FindingReportsPanel({
             ),
           );
           setChannels(c.filter((ch) => ["email", "wecom"].includes(ch.kind)));
-          setReports(r.items);
         }
       },
       (reason) => {
@@ -78,6 +82,23 @@ export function FindingReportsPanel({
       active = false;
     };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads the selected history page.
+  useEffect(() => {
+    let active = true;
+    setHistory(undefined);
+    setHistoryError("");
+    api.findingReports(historyKind, historyPage, historyPageSize).then(
+      (result) => {
+        if (active) setHistory(result);
+      },
+      (reason: Error) => {
+        if (active) setHistoryError(reason.message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [historyKind, historyPage, historyPageSize, historyRevision]);
   function change(kind: string, patch: Partial<FindingReportSchedule>) {
     setSchedules((items) => items.map((item) => (item.kind === kind ? { ...item, ...patch } : item)));
   }
@@ -102,7 +123,8 @@ export function FindingReportsPanel({
     setBusy(`generate-${kind}`);
     try {
       await api.generateFindingReport(kind, filter);
-      setReports((await api.findingReports()).items);
+      setHistoryPage(1);
+      setHistoryRevision((revision) => revision + 1);
       setGenerateOpen(false);
       toast.success("报告已保存至历史");
     } catch (e) {
@@ -123,6 +145,7 @@ export function FindingReportsPanel({
         report.filter,
         report.previous,
         options.directory,
+        report.delivery_state === "historical_recovery" ? report.delivery_context?.message : undefined,
       );
     } catch (reason) {
       toast.error((reason as Error).message);
@@ -404,7 +427,13 @@ export function FindingReportsPanel({
         <CardContent className="space-y-4">
           <p className="text-muted-foreground text-xs">按生成时的归属统计，已保存报告不随组织调整重算。</p>
           <div className="flex items-center justify-between gap-2">
-            <Select value={historyKind} onValueChange={setHistoryKind}>
+            <Select
+              value={historyKind}
+              onValueChange={(value) => {
+                setHistoryKind(value);
+                setHistoryPage(1);
+              }}
+            >
               <SelectTrigger aria-label="历史报告类型" className="w-32">
                 <SelectValue />
               </SelectTrigger>
@@ -414,16 +443,7 @@ export function FindingReportsPanel({
                 <SelectItem value="monthly">月报</SelectItem>
               </SelectContent>
             </Select>
-            <Button
-              variant="ghost"
-              disabled={!!busy}
-              onClick={() =>
-                api.findingReports().then(
-                  (result) => setReports(result.items),
-                  (reason) => toast.error((reason as Error).message),
-                )
-              }
-            >
+            <Button variant="ghost" disabled={!!busy} onClick={() => setHistoryRevision((revision) => revision + 1)}>
               刷新历史
             </Button>
           </div>
@@ -438,84 +458,89 @@ export function FindingReportsPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {reports
-                .filter((report) => historyKind === "all" || report.kind === historyKind)
-                .map((report) => (
-                  <TableRow key={report.id}>
-                    <TableCell>
-                      <Link
-                        href={`/remediation-report?id=${report.id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-medium text-primary hover:underline"
+              {history?.items.map((report) => (
+                <TableRow key={report.id}>
+                  <TableCell>
+                    <Link
+                      href={`/remediation-report?id=${report.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {report.kind === "weekly" ? "周报" : "月报"} · {report.from} — {report.to}
+                    </Link>
+                    {(report.attribution_version ?? 0) === 0 && (
+                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">旧口径</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="max-w-64 whitespace-normal text-xs">
+                    {findingFilterLabel(report.filter, options.directory)}
+                  </TableCell>
+                  <TableCell className="text-xs">{new Date(report.generated_at).toLocaleString("zh-CN")}</TableCell>
+                  <TableCell>
+                    <span>{findingDeliveryLabels[report.delivery_state] ?? report.delivery_state}</span>
+                    {(report.delivery_error || report.delivery_context?.message) && (
+                      <p
+                        className={`max-w-56 whitespace-normal text-xs ${report.delivery_state === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                       >
-                        {report.kind === "weekly" ? "周报" : "月报"} · {report.from} — {report.to}
-                      </Link>
-                      {(report.attribution_version ?? 0) === 0 && (
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
-                          旧口径
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="max-w-64 whitespace-normal text-xs">
-                      {findingFilterLabel(report.filter, options.directory)}
-                    </TableCell>
-                    <TableCell className="text-xs">{new Date(report.generated_at).toLocaleString("zh-CN")}</TableCell>
-                    <TableCell>
-                      <span>{findingDeliveryLabels[report.delivery_state] ?? report.delivery_state}</span>
-                      {(report.delivery_error || report.delivery_context?.message) && (
-                        <p
-                          className={`max-w-56 whitespace-normal text-xs ${report.delivery_state === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+                        {report.delivery_error || report.delivery_context?.message}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center justify-end gap-1">
+                      <Button asChild size="sm" variant="ghost">
+                        <Link href={`/remediation-report?id=${report.id}`} target="_blank" rel="noreferrer">
+                          查看
+                        </Link>
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void download(report.id)}>
+                        <Download />
+                        {busy === `download-${report.id}` ? "下载中…" : "Excel"}
+                      </Button>
+                      {["failed", "skipped"].includes(report.delivery_state) && report.delivery_id && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={process.env.NEXT_PUBLIC_MOCK === "1"}
+                          title={process.env.NEXT_PUBLIC_MOCK === "1" ? "本地预览不发送真实通知" : undefined}
+                          onClick={() => {
+                            const deliveryID = report.delivery_id;
+                            if (deliveryID === null) return;
+                            void api.notifyRetryDelivery(deliveryID).then(
+                              () => setHistoryRevision((revision) => revision + 1),
+                              (reason) => toast.error((reason as Error).message),
+                            );
+                          }}
                         >
-                          {report.delivery_error || report.delivery_context?.message}
-                        </p>
+                          重试推送
+                        </Button>
                       )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button asChild size="sm" variant="ghost">
-                          <Link href={`/remediation-report?id=${report.id}`} target="_blank" rel="noreferrer">
-                            查看
-                          </Link>
-                        </Button>
-                        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void download(report.id)}>
-                          <Download />
-                          {busy === `download-${report.id}` ? "下载中…" : "Excel"}
-                        </Button>
-                        {["failed", "skipped"].includes(report.delivery_state) && report.delivery_id && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={process.env.NEXT_PUBLIC_MOCK === "1"}
-                            title={process.env.NEXT_PUBLIC_MOCK === "1" ? "本地预览不发送真实通知" : undefined}
-                            onClick={() => {
-                              const deliveryID = report.delivery_id;
-                              if (deliveryID === null) return;
-                              void api
-                                .notifyRetryDelivery(deliveryID)
-                                .then(() => api.findingReports())
-                                .then(
-                                  (result) => setReports(result.items),
-                                  (reason) => toast.error((reason as Error).message),
-                                );
-                            }}
-                          >
-                            重试推送
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              {!reports.some((report) => historyKind === "all" || report.kind === historyKind) && (
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!history?.items.length && (
                 <TableRow>
                   <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                    暂无报告，点击“生成报告”创建。
+                    {historyError || (history ? "暂无报告，点击“生成报告”创建。" : "正在读取报告历史…")}
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
+          {history && (
+            <TablePagination
+              page={historyPage}
+              pageSize={historyPageSize}
+              total={history.total}
+              onPageChange={setHistoryPage}
+              onPageSizeChange={(size) => {
+                setHistoryPageSize(size);
+                setHistoryPage(1);
+              }}
+            />
+          )}
         </CardContent>
       </Card>
     </div>

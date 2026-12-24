@@ -122,7 +122,7 @@ func (s *Store) executeAssignment(ctx context.Context, tx *sql.Tx, job, op strin
 	}
 	for _, g := range r.GeneratedRules {
 		var id int64
-		if err := tx.QueryRowContext(ctx, "INSERT INTO org.attribution_rule(created_by) VALUES('ARTEX 管理员') RETURNING id").Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, "INSERT INTO org.attribution_rule(created_by) VALUES('lynol 管理员') RETURNING id").Scan(&id); err != nil {
 			return out, err
 		}
 		g.ID = id
@@ -133,7 +133,7 @@ func (s *Store) executeAssignment(ctx context.Context, tx *sql.Tx, job, op strin
 		} else {
 			cidr = g.MatchValue
 		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,'ARTEX 管理员') RETURNING id`, id, g.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, g.Priority, at, op).Scan(&g.RevisionID); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,'lynol 管理员') RETURNING id`, id, g.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, g.Priority, at, op).Scan(&g.RevisionID); err != nil {
 			return out, err
 		}
 		if err := audit(ctx, tx, op, at, "rule", id, "generated_with_assignment", nil, g); err != nil {
@@ -227,11 +227,11 @@ func writeManualOwnership(ctx context.Context, tx *sql.Tx, id, dep int64, line *
 	future := scope == "future_findings"
 	_, err := tx.ExecContext(ctx, `WITH closed AS (UPDATE org.asset_ownership SET valid_to=$2 WHERE asset_id=$1 AND valid_to IS NULL AND voided_at IS NULL AND (NOT $3::boolean OR finding_to IS NULL OR finding_to>$2) RETURNING *)
  INSERT INTO org.asset_ownership(asset_id,department_id,business_line_id,source,rule_id,rule_revision_id,valid_from,finding_from,finding_to,operation_id,created_by)
- SELECT asset_id,department_id,business_line_id,source,rule_id,rule_revision_id,$2::timestamptz,finding_from,LEAST(finding_to,$2::timestamptz),$4::uuid,'ARTEX 管理员' FROM closed WHERE $3::boolean AND (finding_from IS NULL OR finding_from<$2)`, id, at, future, op)
+ SELECT asset_id,department_id,business_line_id,source,rule_id,rule_revision_id,$2::timestamptz,finding_from,LEAST(finding_to,$2::timestamptz),$4::uuid,'lynol 管理员' FROM closed WHERE $3::boolean AND (finding_from IS NULL OR finding_from<$2)`, id, at, future, op)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO org.asset_ownership(asset_id,department_id,business_line_id,source,valid_from,finding_from,operation_id,created_by) VALUES($1,$2,$3,'manual',$4,CASE WHEN $5::boolean THEN $4::timestamptz ELSE NULL END,$6,'ARTEX 管理员')`, id, dep, line, at, future, op); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO org.asset_ownership(asset_id,department_id,business_line_id,source,valid_from,finding_from,operation_id,created_by) VALUES($1,$2,$3,'manual',$4,CASE WHEN $5::boolean THEN $4::timestamptz ELSE NULL END,$6,'lynol 管理员')`, id, dep, line, at, future, op); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE org.asset_registry SET ownership_revision=ownership_revision+1 WHERE asset_id=$1", id)

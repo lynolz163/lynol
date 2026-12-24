@@ -434,7 +434,7 @@ export const mockReportSchedules: FindingReportSchedule[] = (["weekly", "monthly
   filter: { severity: "", business_line: "", assignee: "" },
 }));
 // Reports open in another tab; persist preview snapshots so those links remain usable.
-const reportStorageKey = "artex.preview.governance.reports.v1";
+const reportStorageKey = "lynol.preview.governance.reports.v1";
 export const mockSavedReports: SavedFindingReport[] =
   typeof window === "undefined" ? [] : JSON.parse(localStorage.getItem(reportStorageKey) ?? "[]");
 export function mockGenerateFindingReport(kind: "weekly" | "monthly", filter: FindingMetricsFilter) {

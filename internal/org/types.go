@@ -110,6 +110,7 @@ type Command struct {
 	Data                      json.RawMessage            `json:"data"`
 	Scope                     string                     `json:"scope"`
 	ReceiverID                *int64                     `json:"receiver_id"`
+	DisableMigratedRules      bool                       `json:"disable_migrated_rules,omitempty"`
 	ConfirmImpact             bool                       `json:"confirm_impact"`
 	IdempotencyKey            string                     `json:"idempotency_key"`
 }
@@ -120,10 +121,12 @@ type ChangeResult struct {
 	AffectedOpen int64     `json:"affected_open"`
 }
 type Impact struct {
-	Open          int64  `json:"open"`
-	Assets        int64  `json:"assets"`
-	BusinessLines []Role `json:"business_lines"`
-	Roles         []Role `json:"roles"`
+	Open             int64  `json:"open"`
+	Assets           int64  `json:"assets"`
+	BusinessLines    []Role `json:"business_lines"`
+	MigratedRules    []Rule `json:"migrated_rules"`
+	UnavailableRules []Rule `json:"unavailable_rules"`
+	Roles            []Role `json:"roles"`
 }
 type APIError struct {
 	Status  int

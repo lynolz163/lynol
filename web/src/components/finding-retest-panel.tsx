@@ -24,6 +24,12 @@ const statusLabels = {
   completed: "已完成",
   failed: "复测失败",
   stopped: "已停止",
+  historical: "结束状态未留存",
+};
+const recoveryLabels = {
+  journal: "漏洞流转记录",
+  conversation: "原复测会话",
+  journal_conversation: "漏洞流转记录与原复测会话",
 };
 const verdictLabels = { reproduced: "仍可复现", fixed: "已修复", inconclusive: "无法确认" };
 
@@ -126,7 +132,10 @@ export function FindingRetestPanel({
         ) : null}
         {!error && items
           ? items.map((item) => (
-              <div key={item.id} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+              <div
+                key={item.id || `conversation-${item.conversation_id}`}
+                className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
+              >
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
                     variant={item.status === "completed" && item.verdict === "reproduced" ? "destructive" : "secondary"}
@@ -136,8 +145,14 @@ export function FindingRetestPanel({
                       : statusLabels[item.status]}
                   </Badge>
                   <span className="text-muted-foreground text-xs">
-                    #{item.id} · 发起于 {new Date(item.created_at).toLocaleString("zh-CN")}
+                    {item.id ? `#${item.id} · ` : ""}
+                    {item.created_at ? `发起于 ${new Date(item.created_at).toLocaleString("zh-CN")}` : "发起时间未留存"}
                   </span>
+                  {item.recovery_source && item.started_at ? (
+                    <time className="text-muted-foreground text-xs" dateTime={item.started_at}>
+                      开始于 {new Date(item.started_at).toLocaleString("zh-CN")}
+                    </time>
+                  ) : null}
                   {item.finished_at ? (
                     <time className="text-muted-foreground text-xs" dateTime={item.finished_at}>
                       结束于 {new Date(item.finished_at).toLocaleString("zh-CN")}
@@ -148,9 +163,19 @@ export function FindingRetestPanel({
                       <Link href={`/chat?c=${item.conversation_id}`}>查看会话</Link>
                     </Button>
                   ) : (
-                    <span className="text-muted-foreground text-xs">会话已删除</span>
+                    <span className="text-muted-foreground text-xs">
+                      {item.recovery_source ? "未找到原会话" : "会话已删除"}
+                    </span>
                   )}
                 </div>
+                {item.recovery_source ? (
+                  <p className="text-muted-foreground text-xs">
+                    历史恢复 · {recoveryLabels[item.recovery_source]}
+                    {!item.started_at && " · 开始时间未知"}
+                    {!item.finished_at && " · 结束时间未知"}
+                    {!item.evidence && " · 无可核验的证据正文"}
+                  </p>
+                ) : null}
                 {item.status === "completed" && item.summary ? (
                   <p className="whitespace-pre-wrap break-words text-sm">{item.summary}</p>
                 ) : null}

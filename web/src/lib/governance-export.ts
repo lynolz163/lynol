@@ -59,6 +59,7 @@ export function governanceSheets(
   filter: FindingMetricsFilter,
   previous?: FindingMetricsReport,
   directory?: OrgDirectory,
+  recoveryNote?: string,
 ): GovernanceSheet[] {
   const s = report.summary;
   const percent = (met: number, total: number) => (total ? `${((met / total) * 100).toFixed(1)}%` : "无有效样本");
@@ -70,6 +71,7 @@ export function governanceSheets(
         ["统计开始", from, ""],
         ["统计结束", to, ""],
         ["筛选范围", findingFilterLabel(filter, directory), ""],
+        ...(recoveryNote ? [["补录来源", recoveryNote, ""]] : []),
         ["新增漏洞", s.new, previous?.summary.new ?? "—"],
         ["关闭次数", s.closed, previous?.summary.closed ?? "—"],
         ["重开次数", s.reopened, previous?.summary.reopened ?? "—"],
@@ -383,15 +385,16 @@ export function downloadGovernanceWorkbook(
   filter: FindingMetricsFilter,
   previous?: FindingMetricsReport,
   directory?: OrgDirectory,
+  recoveryNote?: string,
 ) {
-  const bytes = governanceWorkbook(governanceSheets(report, from, to, filter, previous, directory));
+  const bytes = governanceWorkbook(governanceSheets(report, from, to, filter, previous, directory, recoveryNote));
   const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `artex-governance-${from}-${to}.xlsx`;
+  link.download = `lynol-governance-${from}-${to}.xlsx`;
   link.click();
   URL.revokeObjectURL(url);
 }

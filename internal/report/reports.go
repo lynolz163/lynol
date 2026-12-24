@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/notify"
 )
 
 type DeliveryContext struct {
@@ -165,65 +165,71 @@ func (s *Store) StoreReport(ctx context.Context, kind string, now time.Time, f d
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	var id int64
 	err = s.DB.QueryRowContext(ctx, `INSERT INTO finding_reports(kind,period_start,period_end,filter,current_payload,previous_payload,attribution_version,department_id,business_line_id,owner_id,attribution_basis,source_snapshot_ids,delivery_context)
- VALUES($1,$2::date,$3::date,$4,$5,$6,1,$7,$8,$9,'event_snapshot_v1',$10,$11)
+ VALUES($1,$2::date,$3::date,$4,$5,$6,1,$7,NULLIF($8::bigint,0),NULLIF($9::bigint,0),'event_snapshot_v1',$10,$11)
  ON CONFLICT(kind,period_start,filter) DO UPDATE SET id=finding_reports.id RETURNING id`, kind, from.Format("2006-01-02"), to.Format("2006-01-02"), jsonValue(f), jsonValue(current), jsonValue(previous), f.DepartmentID, f.BusinessLineID, f.OwnerID, ids, jsonValue(route)).Scan(&id)
 	return id, err
 }
 
-func (s *Store) QueueReport(ctx context.Context, id int64, content notify.ReportContent) error {
+// QueueReport reports whether delivery is queued; an unavailable route leaves
+// the report saved with its delivery status for a later attempt.
+func (s *Store) QueueReport(ctx context.Context, id int64, content notify.ReportContent) (queued bool, err error) {
 	var department *int64
 	var filter db.FindingMetricsFilter
 	var rawFilter []byte
-	if err := s.DB.QueryRowContext(ctx, `SELECT department_id,filter FROM finding_reports WHERE id=$1 AND attribution_version=1`, id).Scan(&department, &rawFilter); err != nil {
-		return err
+	var historical bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT department_id,filter,COALESCE(filter->>'report_source'='historical_recovery',false) FROM finding_reports WHERE id=$1 AND attribution_version=1`, id).Scan(&department, &rawFilter, &historical); err != nil {
+		return false, err
+	}
+	if historical {
+		return false, fmt.Errorf("历史补录报告仅供查阅")
 	}
 	if department == nil {
-		return fmt.Errorf("报告缺少部门范围")
+		return false, fmt.Errorf("报告缺少部门范围")
 	}
 	if err := json.Unmarshal(rawFilter, &filter); err != nil {
-		return err
+		return false, err
 	}
 	route, err := s.DeliveryRoute(ctx, *department, filter.BusinessLineID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	var existing *int64
 	if err = tx.QueryRowContext(ctx, `SELECT event_id FROM finding_reports WHERE id=$1 FOR UPDATE`, id).Scan(&existing); err != nil {
-		return err
+		return false, err
 	}
 	if existing != nil {
-		return nil
+		return true, nil
 	}
 	if route.State != "ready" {
 		_, err = tx.ExecContext(ctx, `UPDATE finding_reports SET delivery_context=$2 WHERE id=$1`, id, jsonValue(route))
 		if err != nil {
-			return err
+			return false, err
 		}
-		return tx.Commit()
+		return false, tx.Commit()
 	}
 	content.ID = id
 	content.DepartmentID = *department
 	content.BusinessLineID = filter.BusinessLineID
 	var eventID int64
 	if err = tx.QueryRowContext(ctx, `INSERT INTO notification_events(kind,finding_id,snapshot,fanned_out) VALUES($1,0,$2,true) RETURNING id`, notify.EventGovernanceReport, jsonValue(notify.Snapshot{Kind: notify.EventGovernanceReport, Name: content.Title, Report: &content})).Scan(&eventID); err != nil {
-		return err
+		return false, err
 	}
 	for _, channel := range route.ChannelIDs {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO notification_deliveries(event_id,channel_id) VALUES($1,$2)`, eventID, channel); err != nil {
-			return err
+			return false, err
 		}
 	}
 	route.State = "queued"
 	route.Message = "已进入本部门通知队列，发送前将再次核对负责人和渠道"
 	if _, err = tx.ExecContext(ctx, `UPDATE finding_reports SET event_id=$2,delivery_context=$3 WHERE id=$1`, id, eventID, jsonValue(route)); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 func (s *Store) ValidateSchedule(ctx context.Context, schedule db.FindingReportSchedule) error {

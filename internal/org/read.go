@@ -76,7 +76,7 @@ func entity(d Directory, kind string, id int64) (any, int64, bool) {
 	return nil, 0, false
 }
 func impactFromDirectory(d Directory, c Command) Impact {
-	v := Impact{BusinessLines: []Role{}, Roles: []Role{}}
+	v := Impact{BusinessLines: []Role{}, Roles: []Role{}, MigratedRules: []Rule{}, UnavailableRules: []Rule{}}
 	switch c.Kind {
 	case "department":
 		for _, x := range d.Departments {
@@ -126,7 +126,32 @@ func (s *Store) Impact(ctx context.Context, c Command) (Impact, error) {
 		}
 		err = s.DB.QueryRowContext(ctx, "SELECT count(DISTINCT asset_id) FROM org.asset_ownership WHERE "+field+"=$1 AND valid_to IS NULL AND voided_at IS NULL", c.ID).Scan(&v.Assets)
 	}
-	return v, err
+	if err != nil || (c.Action != "disable" && c.Action != "migrate") || (c.Kind != "department" && c.Kind != "business_line") {
+		return v, err
+	}
+	var lineID *int64
+	movingLines := map[int64]bool{}
+	if c.Kind == "business_line" {
+		lineID = &c.ID
+		movingLines[c.ID] = c.Action == "migrate"
+	} else {
+		for _, line := range v.BusinessLines {
+			movingLines[line.ObjectID] = true
+		}
+	}
+	rules, err := loadRulesForLine(ctx, s.DB, lineID)
+	if err != nil {
+		return v, err
+	}
+	for _, rule := range rules {
+		switch {
+		case rule.BusinessLineID != nil && movingLines[*rule.BusinessLineID]:
+			v.MigratedRules = append(v.MigratedRules, rule)
+		case rule.Active && !rule.TargetUnavailable && (c.Kind == "business_line" || rule.DepartmentID == c.ID):
+			v.UnavailableRules = append(v.UnavailableRules, rule)
+		}
+	}
+	return v, nil
 }
 
 type Attribution struct {

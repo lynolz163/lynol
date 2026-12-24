@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 var (
@@ -142,22 +142,35 @@ func LockTaskEvidenceTx(tx *sql.Tx, taskID int64) error {
 	if taskID == 0 {
 		return nil
 	}
-	var deleted sql.NullTime
-	if err := tx.QueryRow(`SELECT deleted_at FROM tasks WHERE id=$1 FOR UPDATE`, taskID).Scan(&deleted); err != nil {
-		return err
-	}
-	if deleted.Valid {
+	state, err := taskArchiveWriteStateTx(tx, taskID, true)
+	if err == nil && state != "" {
 		return ErrTaskArchiveState
+	}
+	return err
+}
+
+// Read the archive state in a fresh statement after waiting for the task lock.
+func taskArchiveWriteStateTx(tx *sql.Tx, taskID int64, lock bool) (string, error) {
+	query := `SELECT deleted_at IS NOT NULL FROM tasks WHERE id=$1`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	var deleted bool
+	if err := tx.QueryRow(query, taskID).Scan(&deleted); err != nil {
+		return "", err
 	}
 	var state string
 	err := tx.QueryRow(`SELECT state FROM task_archives WHERE task_id=$1`, taskID).Scan(&state)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return "", err
 	}
-	if err == nil && state != ArchiveFailed {
-		return ErrTaskArchiveState
+	if state == ArchiveFailed {
+		state = ""
 	}
-	return nil
+	if state == "" && deleted {
+		state = "deleted"
+	}
+	return state, nil
 }
 
 func LockFindingEvidenceTx(tx *sql.Tx, findingID int64, version *int64) error {

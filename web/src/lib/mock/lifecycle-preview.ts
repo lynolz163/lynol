@@ -101,7 +101,7 @@ export const lifecyclePreviewFindings: Finding[] = enabled
     ]
   : [];
 
-type PreviewRetest = Pick<FindingRetest, "created_at" | "finished_at" | "verdict"> & { finding: string };
+type PreviewRetest = Pick<FindingRetest, "finished_at" | "verdict"> & { finding: string; created_at: string };
 
 export const lifecyclePreviewRetests: PreviewRetest[] = enabled
   ? [

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -86,24 +87,32 @@ func loadOrCreateJWTKey(keyDir, dataDir string) ([]byte, error) {
 	return buf, nil
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX.
+// signJWT issues a 7-day HS256 token for user lynol.
 func signJWT(key []byte) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   "ARTEX",
+		Subject:   "lynol",
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-func verifyJWT(tokenStr string, key []byte) bool {
-	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
-		return key, nil
-	})
-	return err == nil && t.Valid
+// sessionExpiry validates the credential-bound signature and the required expiry.
+func sessionExpiry(token string, key []byte) (time.Time, error) {
+	var claims jwt.RegisteredClaims
+	_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return key, nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+	if err != nil {
+		return time.Time{}, err
+	}
+	return claims.ExpiresAt.Time, nil
+}
+
+type sessionContextKey struct{}
+
+type verifiedSession struct {
+	hash    string
+	expiry  time.Time
+	revoked <-chan struct{}
 }
 
 // Bind sessions to the persisted password hash. Password change/reset therefore
@@ -113,42 +122,94 @@ func credentialSigningKey(key []byte, passwordHash string) []byte {
 		return key // pre-initialization/test fixtures have no issued admin session
 	}
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("artex-credential-session-v1\x00"))
+	mac.Write([]byte("lynol-credential-session-v1\x00"))
 	mac.Write([]byte(passwordHash))
 	return mac.Sum(nil)
 }
 
-func (s *Server) authenticateSession(w http.ResponseWriter, r *http.Request) bool {
-	if extractToken(r) == "" {
+func (s *Server) authenticateSession(w http.ResponseWriter, r *http.Request) *verifiedSession {
+	token := extractToken(r)
+	if token == "" {
 		writeErr(w, 401, "未授权")
-		return false
+		return nil
 	}
 	pg := s.pg(w)
 	if pg == nil {
-		return false
+		return nil
 	}
+	// Capture the generation before reading the hash so a concurrent change
+	// cannot let an old subscription attach to the new generation.
+	s.sessionMu.Lock()
+	if s.sessionRevoked == nil {
+		s.sessionRevoked = make(chan struct{})
+	}
+	revoked := s.sessionRevoked
+	s.sessionMu.Unlock()
 	hash, _, err := pg.GetSetting(authPassKey)
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
-		return false
+		return nil
 	}
-	if !verifyJWT(extractToken(r), credentialSigningKey(s.jwtKey, hash)) {
+	expiry, err := sessionExpiry(token, credentialSigningKey(s.jwtKey, hash))
+	if err != nil {
 		writeErr(w, 401, "token 无效或已过期")
-		return false
+		return nil
 	}
-	return true
+	return &verifiedSession{hash: hash, expiry: expiry, revoked: revoked}
 }
 
-// extractToken reads the JWT from Authorization: Bearer header,
-// artex_token cookie, or ?token= query param (for SSE connections).
+// sessionStream binds a long-lived response to the verified session. The
+// periodic check also covers a password reset by the CLI or another instance.
+func (s *Server) sessionStream(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		session, ok := r.Context().Value(sessionContextKey{}).(*verifiedSession)
+		if !ok {
+			writeErr(w, http.StatusUnauthorized, "未授权")
+			return
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), session.expiry)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tick := time.NewTicker(15 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					if ctx.Err() != context.DeadlineExceeded {
+						return
+					}
+				case <-session.revoked:
+				case <-tick.C:
+					var current string
+					readCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+					err := s.m.pg.QueryRowContext(readCtx, `SELECT COALESCE((SELECT value FROM settings WHERE key=$1),'')`, authPassKey).Scan(&current)
+					stop()
+					if err == nil && current == session.hash {
+						continue
+					}
+				}
+				// Let the handler finish normally, bounding a Flush already
+				// blocked on a client that stopped reading.
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Second))
+				cancel()
+				return
+			}
+		}()
+		defer func() { cancel(); <-done }()
+		next(w, r.WithContext(ctx))
+	}
+}
+
+// Browser streams use the normal cookie or Authorization header.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie("lynol_token"); err == nil && c.Value != "" {
 		return c.Value
 	}
-	return r.URL.Query().Get("token")
+	return ""
 }
 
 // requireAuth wraps h with JWT validation.
@@ -167,10 +228,11 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 			return
 		}
-		if !s.authenticateSession(w, r) {
+		session := s.authenticateSession(w, r)
+		if session == nil {
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionContextKey{}, session)))
 	})
 }
 
@@ -250,7 +312,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if !s.authenticateSession(w, r) {
+	if s.authenticateSession(w, r) == nil {
 		return
 	}
 	var req struct {
@@ -287,10 +349,17 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "密码加密失败")
 		return
 	}
+	s.sessionMu.Lock()
 	if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
+		s.sessionMu.Unlock()
 		writeErr(w, 500, "保存失败: "+err.Error())
 		return
 	}
+	if s.sessionRevoked != nil {
+		close(s.sessionRevoked)
+		s.sessionRevoked = nil
+	}
+	s.sessionMu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -308,7 +377,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "请求格式错误")
 		return
 	}
-	if req.Username != "ARTEX" {
+	if req.Username != "lynol" {
 		writeErr(w, 401, "用户名或密码错误")
 		return
 	}

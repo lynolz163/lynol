@@ -7,12 +7,12 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 func TestConversationTaskNavigationUsesRetestRelationship(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("conversation navigation test requires explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("conversation navigation test requires explicit LYNOL_PG_DSN")
 	}
 	s, findingID := newRetestServer(t)
 	pg := s.m.pg

@@ -1,4 +1,4 @@
-// Package selfupdate implements ARTEX 的页面一键更新：从 GitHub Release 拉取新版
+// Package selfupdate implements lynol 的页面一键更新：从 GitHub Release 拉取新版
 // 二进制、校验、暂存，并在下次启动时原子换装。
 //
 // 整体分工（见 start.sh / start.bat）：
@@ -12,12 +12,12 @@
 //
 // 一次完整升级经过三次进程启动：
 //
-//	① 旧版 server 收到 /api/update/apply → 下载校验 → 暂存 artex.new → exit 75
-//	② 脚本重新拉起旧版 → Bootstrap 发现 artex.new → 校验+冒烟 → 换装 → exit 75
+//	① 旧版 server 收到 /api/update/apply → 下载校验 → 暂存 lynol.new → exit 75
+//	② 脚本重新拉起旧版 → Bootstrap 发现 lynol.new → 校验+冒烟 → 换装 → exit 75
 //	③ 脚本重新拉起，此时已是新版 → Bootstrap 记一次尝试 → 启动成功后清除标记
 //
 // 任何一步失败都退回旧版：② 校验不过就删掉暂存件继续跑旧版；③ 连续 3 次没活到
-// 清除标记（起不来就崩）则自动把 artex.old 换回去。
+// 清除标记（起不来就崩）则自动把 lynol.old 换回去。
 package selfupdate
 
 import (
@@ -42,11 +42,11 @@ const maxAttempts = 3
 // 别处，换装逻辑直接失效。
 type Paths struct {
 	Dir     string // 可执行文件所在目录
-	Current string // 当前运行的二进制        artex      / artex.exe
-	New     string // 暂存的新版本            artex.new  / artex.new.exe
-	Sum     string // 新版本的 sha256（hex）  artex.new.sha256 / artex.new.exe.sha256
-	Old     string // 换装前备份的旧版本      artex.old  / artex.old.exe
-	Marker  string // 升级状态标记            artex.upgrade.json
+	Current string // 当前运行的二进制        lynol      / lynol.exe
+	New     string // 暂存的新版本            lynol.new  / lynol.new.exe
+	Sum     string // 新版本的 sha256（hex）  lynol.new.sha256 / lynol.new.exe.sha256
+	Old     string // 换装前备份的旧版本      lynol.old  / lynol.old.exe
+	Marker  string // 升级状态标记            lynol.upgrade.json
 }
 
 // ResolvePaths 按当前可执行文件推导全部升级路径。
@@ -106,7 +106,7 @@ func writeMarker(path string, m marker) error {
 }
 
 // cleanStaged 清掉暂存件。换装成功、校验失败、用户取消都走它，避免残留的
-// artex.new 在下次启动时被重新尝试。
+// lynol.new 在下次启动时被重新尝试。
 func cleanStaged(p Paths) {
 	_ = os.Remove(p.New)
 	_ = os.Remove(p.Sum)
@@ -122,7 +122,7 @@ func CompareVersions(a, b string) (int, bool) {
 	if !aok || !bok {
 		return 0, false
 	}
-	for i := range 3 {
+	for i := range av {
 		if av[i] != bv[i] {
 			if av[i] < bv[i] {
 				return -1, true
@@ -133,26 +133,21 @@ func CompareVersions(a, b string) (int, bool) {
 	return 0, true
 }
 
-// parseVersion 解析 "v0.3.7" / "0.3.7" 形式的版本号为 [3]int。
-//
-// 只接受纯净的三段式：build.sh 在非 tag 构建时用 git describe 产出
-// "0.3.7-2-gabc1234" 这类带后缀的版本，它们必须被判为不可比较，而不是被当成
-// 0.3.7 —— 否则开发构建会被误判为"已是最新"或被正式版覆盖。
-func parseVersion(s string) ([3]int, bool) {
-	s = strings.TrimSpace(s)
-	s = strings.TrimPrefix(s, "v")
-	if s == "" {
-		return [3]int{}, false
-	}
-	parts := strings.Split(s, ".")
+// Compare release tags only. A plain release is revision zero of its base.
+func parseVersion(s string) ([4]uint64, bool) {
+	var out [4]uint64
+	base, revision, fork := strings.Cut(strings.TrimPrefix(strings.TrimSpace(s), "v"), "-lynol.")
+	parts := strings.Split(base, ".")
 	if len(parts) != 3 {
-		return [3]int{}, false
+		return out, false
 	}
-	var out [3]int
+	if fork {
+		parts = append(parts, revision)
+	}
 	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return [3]int{}, false
+		n, err := strconv.ParseUint(p, 10, 64)
+		if err != nil || (i == 3 && n == 0) {
+			return out, false
 		}
 		out[i] = n
 	}

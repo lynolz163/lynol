@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/Autumn-27/artex/internal/org"
+	"github.com/lynolz163/lynol/internal/org"
 	"github.com/google/uuid"
 )
 

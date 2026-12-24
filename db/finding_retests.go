@@ -27,7 +27,8 @@ type FindingRetest struct {
 	Summary        string          `json:"summary"`
 	Evidence       string          `json:"evidence"`
 	Error          string          `json:"error"`
-	CreatedAt      time.Time       `json:"created_at"`
+	CreatedAt      *time.Time      `json:"created_at"`
+	RecoverySource string          `json:"recovery_source,omitempty"`
 	StartedAt      *time.Time      `json:"started_at"`
 	FinishedAt     *time.Time      `json:"finished_at"`
 }
@@ -80,13 +81,16 @@ func (d *DB) CreateFindingRetest(ctx context.Context, findingID int64, notes str
 		return nil, nil, false, err
 	}
 	defer tx.Rollback()
+	if err := LockFindingEvidenceTx(tx, findingID, nil); err != nil {
+		return nil, nil, false, err
+	}
 	var title string
 	var snapshot []byte
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(f.name,''), NULLIF(f.vulnclass,''), '未分类'),
 	jsonb_build_object('finding', to_jsonb(f),
 	 'assets', COALESCE((SELECT jsonb_agg(to_jsonb(a)) FROM assets a WHERE f.asset_ids @> to_jsonb(ARRAY[a.id])), '[]'::jsonb),
 	 'constraints', COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM task_constraints c JOIN tasks t ON t.exploration_id=c.exploration_id WHERE t.id=f.task_id), '[]'::jsonb))
-	FROM findings f WHERE f.id=$1 FOR UPDATE OF f`, findingID).Scan(&title, &snapshot)
+	FROM findings f WHERE f.id=$1`, findingID).Scan(&title, &snapshot)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -145,7 +149,21 @@ func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	legacy, err := d.legacyRetestRounds(context.Background(), findingID)
+	if err != nil {
+		return nil, err
+	}
+	if len(legacy) != 0 {
+		out = append(out, legacy...)
+		orderRetestRounds(out)
+	}
+	return out, nil
 }
 
 func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error) {
@@ -236,7 +254,7 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`SELECT set_config('artex.finding_actor','复测 Agent',true)`); err != nil {
+	if _, err := tx.Exec(`SELECT set_config('lynol.finding_actor','复测 Agent',true)`); err != nil {
 		return err
 	}
 	if finalStatus == "completed" && verdict == "fixed" {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 func TestResponsibilityDirectoryFlow(t *testing.T) {
@@ -229,7 +229,7 @@ func TestResponsibilityLegacyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	name := fmt.Sprintf("artex_resp_migration_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("lynol_resp_migration_%d", time.Now().UnixNano())
 	if _, err = admin.ExecContext(t.Context(), `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}

@@ -100,7 +100,8 @@ export function NavMain({ items }: NavMainProps) {
       return item.subItems.some((sub) => path.startsWith(sub.url));
     }
 
-    return path === item.url;
+    const current = path.replace(/\/+$/, "");
+    return current === item.url || current === `${item.url}/detail`;
   };
 
   const isSubItemActive = (url: string) => {
@@ -114,9 +115,9 @@ export function NavMain({ items }: NavMainProps) {
   return (
     <>
       {items.map((group) => (
-        <SidebarGroup key={group.id}>
+        <SidebarGroup key={group.id} className="px-3 group-data-[collapsible=icon]:px-2">
           {group.label && (
-            <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
+            <SidebarGroupLabel className="text-muted-foreground tracking-widest group-data-[collapsible=icon]:pointer-events-none">
               {group.label}
             </SidebarGroupLabel>
           )}
@@ -188,10 +189,17 @@ function InterceptPendingBadge() {
 function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild aria-disabled={item.disabled} tooltip={item.title} isActive={isActive}>
+      <SidebarMenuButton
+        asChild
+        aria-disabled={item.disabled}
+        tooltip={item.title}
+        isActive={isActive}
+        className="gap-3 rounded-lg px-2.5 transition-colors data-active:font-semibold [&_svg]:stroke-[1.75]"
+      >
         <Link
           prefetch={false}
           href={item.url}
+          aria-current={isActive ? "page" : undefined}
           target={item.newTab ? "_blank" : undefined}
           rel={item.newTab ? "noreferrer" : undefined}
         >

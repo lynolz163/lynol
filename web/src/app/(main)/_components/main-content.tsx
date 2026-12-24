@@ -66,7 +66,7 @@ export function MainContent({ children }: { children: ReactNode }) {
           </div>
           <div className="flex items-center gap-2">
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">版本 · {version}</span>
+              <span className="hidden rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground tabular-nums sm:inline">版本 · {version}</span>
             )}
             <UpdateBadge />
             <LayoutControls />

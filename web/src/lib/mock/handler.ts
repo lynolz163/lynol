@@ -216,7 +216,7 @@ function advanceMockRetests() {
     if (retest.status !== "running" || retest.conversation_id == null) continue;
     const finding = D.findings[retest.finding_id - 1];
     const preview = lifecyclePreviewFindings.some((item) => item.id === finding?.id);
-    if (Date.now() - Date.parse(retest.created_at) < (preview ? 3000 : 15000)) continue;
+    if (!retest.created_at || Date.now() - Date.parse(retest.created_at) < (preview ? 3000 : 15000)) continue;
     retest.status = "completed";
     retest.verdict = "inconclusive";
     retest.summary = "演示环境未执行真实验证，无法确认漏洞当前状态。";
@@ -1962,7 +1962,12 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/exploration/finding-reports") {
     if (m === "POST")
       return mockGenerateFindingReport(b.kind as "weekly" | "monthly", b.filter as unknown as FindingMetricsFilter);
-    return { items: mockSavedReports.map(({ current: _current, previous: _previous, ...row }) => row) };
+    const kind = q.get("kind");
+    const matching = mockSavedReports.filter((row) => !kind || row.kind === kind);
+    const pageSize = Math.min(100, Math.max(1, Number(q.get("page_size")) || 50));
+    const page = Math.min(Math.max(1, Number(q.get("page")) || 1), Math.max(1, Math.ceil(matching.length / pageSize)));
+    const rows = matching.slice((page - 1) * pageSize, page * pageSize);
+    return { items: rows.map(({ current: _current, previous: _previous, ...row }) => row), total: matching.length };
   }
   if (seg[0] === "exploration" && seg[1] === "finding-reports" && seg[2]) {
     const report = mockSavedReports.find((item) => item.id === Number(seg[2]));

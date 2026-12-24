@@ -163,11 +163,11 @@ func testCurrentRuleOwner(t *testing.T, s *Store, ctx context.Context, id int64)
 }
 func testApplyRules(t *testing.T, s *Store, ctx context.Context, reapply bool) {
 	t.Helper()
-	d, err := s.Directory(ctx)
+	p, err := s.ApplyRulesPreview(ctx, reapply, "all_open")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ApplyRules(ctx, reapply, "all_open", d.ConfigRevision, uuid.NewString()); err != nil {
+	if _, err = s.ApplyRules(ctx, reapply, "all_open", p.ConfigRevision, p.PreviewToken, uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -208,25 +208,22 @@ func TestRulePreviewIsReadonlyAndSaveDoesNotAssignExistingAssets(t *testing.T) {
 		t.Fatal("saving rule silently assigned an existing asset")
 	}
 	before = testRuleSnapshot(t, s, ctx)
-	if _, err = s.ApplyRulesPreview(ctx, false, "all_open"); err != nil {
+	preview, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if testRuleSnapshot(t, s, ctx) != before {
 		t.Fatal("application preview wrote data")
 	}
-	d, err := s.Directory(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	applyKey := uuid.NewString()
-	if _, err = s.ApplyRules(ctx, false, "all_open", d.ConfigRevision, applyKey); err != nil {
+	if _, err = s.ApplyRules(ctx, false, "all_open", preview.ConfigRevision, preview.PreviewToken, applyKey); err != nil {
 		t.Fatal(err)
 	}
 	if got, source, count := testCurrentRuleOwner(t, s, ctx, asset); got != dep.EntityID || source != "rule" || count != 1 {
 		t.Fatalf("assignment got department=%d source=%s records=%d", got, source, count)
 	}
 	afterApply := testRuleSnapshot(t, s, ctx)
-	if _, err = s.ApplyRules(ctx, false, "all_open", d.ConfigRevision, applyKey); err != nil {
+	if _, err = s.ApplyRules(ctx, false, "all_open", preview.ConfigRevision, preview.PreviewToken, applyKey); err != nil {
 		t.Fatal(err)
 	}
 	if testRuleSnapshot(t, s, ctx) != afterApply {
@@ -412,12 +409,12 @@ func TestRuleReapplyFutureScopeKeepsExistingFindingCohort(t *testing.T) {
 	}
 	rule.DepartmentID = b.EntityID
 	testSavedRule(t, s, ctx, rule)
-	d, err := s.Directory(ctx)
+	p, err := s.ApplyRulesPreview(ctx, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Empty scope is the external default: only findings discovered afterwards.
-	if _, err = s.ApplyRules(ctx, true, "", d.ConfigRevision, uuid.NewString()); err != nil {
+	if _, err = s.ApplyRules(ctx, true, "", p.ConfigRevision, p.PreviewToken, uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
 	var switched time.Time
@@ -451,7 +448,7 @@ func TestRuleApplicationRejectsChangedConfigurationAndUnavailableTarget(t *testi
 	r.Priority++
 	testSavedRule(t, s, ctx, r)
 	before := testRuleSnapshot(t, s, ctx)
-	if _, err = s.ApplyRules(ctx, false, "all_open", preview.ConfigRevision, uuid.NewString()); err == nil {
+	if _, err = s.ApplyRules(ctx, false, "all_open", preview.ConfigRevision, preview.PreviewToken, uuid.NewString()); err == nil {
 		t.Fatal("application accepted stale rules preview")
 	}
 	if testRuleSnapshot(t, s, ctx) != before {
@@ -579,5 +576,106 @@ func TestSavedRuleUndoAppendsVersionsAndLeavesAssignedAssetsUnchanged(t *testing
 	}
 	if after := testRuleSnapshot(t, s, ctx); after != before {
 		t.Fatal("rejected stale undo changed rules, asset attribution or audit")
+	}
+}
+
+func TestRulesApplyRechecksEligibilityAndOwnershipRevisionsAfterManualUndo(t *testing.T) {
+	s, ctx := testOrgStore(t)
+	dep := testDepartment(t, s, ctx)
+	domain := uuid.NewString() + ".confirm.example.invalid"
+	asset := testRuleAsset(t, s, ctx, domain, "")
+	testSyncRuleAsset(t, s, ctx, asset)
+	testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: domain, DepartmentID: dep.EntityID, Active: true})
+	initial, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual := testAssignmentConfirm(t, s, ctx, testAssignmentPreview(t, s, ctx, testAssignmentRequest([]int64{asset}, dep.EntityID)))
+	protected, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UndoAssignment(ctx, manual.OperationID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Assigned != initial.Assigned || current.Assigned != protected.Assigned+1 || current.ConfigRevision != protected.ConfigRevision || current.PreviewToken == initial.PreviewToken {
+		t.Fatalf("unexpected previews: assigned %d/%d/%d, configuration %d/%d", initial.Assigned, protected.Assigned, current.Assigned, protected.ConfigRevision, current.ConfigRevision)
+	}
+	before := testRuleSnapshot(t, s, ctx)
+	for _, stale := range []RuleApplication{initial, protected} {
+		_, err = s.ApplyRules(ctx, false, "all_open", stale.ConfigRevision, stale.PreviewToken, uuid.NewString())
+		if api, ok := err.(*APIError); !ok || api.Status != 409 {
+			t.Fatalf("stale preview accepted or wrong error: %v", err)
+		}
+	}
+	if testRuleSnapshot(t, s, ctx) != before {
+		t.Fatal("stale apply mutated ownership or history")
+	}
+	if _, err = s.ApplyRules(ctx, false, "all_open", current.ConfigRevision, current.PreviewToken, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if got, source, _ := testCurrentRuleOwner(t, s, ctx, asset); got != dep.EntityID || source != "rule" {
+		t.Fatalf("fresh preview assigned to %d via %s", got, source)
+	}
+}
+
+func TestRulesApplyRechecksSameAssetWithDifferentTarget(t *testing.T) {
+	s, ctx := testOrgStore(t)
+	a := testDepartment(t, s, ctx)
+	b := testDepartment(t, s, ctx)
+	firstDomain := uuid.NewString() + ".target.example.invalid"
+	nextDomain := uuid.NewString() + ".target.example.invalid"
+	testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: firstDomain, DepartmentID: a.EntityID, Active: true})
+	testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: nextDomain, DepartmentID: b.EntityID, Active: true})
+	testAssignmentAssets(t, s, ctx, 100) // Put the changing asset beyond the response detail limit.
+	asset := testRuleAsset(t, s, ctx, firstDomain, "")
+	preview, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.ExecContext(ctx, "UPDATE public.assets SET domain=$2 WHERE id=$1", asset, nextDomain); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.ApplyRulesPreview(ctx, false, "all_open")
+	if err != nil || current.Assigned != preview.Assigned || current.ConfigRevision != preview.ConfigRevision {
+		t.Fatalf("count or configuration changed, got %d/%d, error=%v", current.Assigned, current.ConfigRevision, err)
+	}
+	var assignedToB int
+	for _, target := range current.Targets {
+		if sameID(target.DepartmentID, &b.EntityID) && target.BusinessLineID == nil {
+			assignedToB += target.Count
+		}
+	}
+	if assignedToB != 1 {
+		t.Fatalf("destination missing from full target summary: %+v", current.Targets)
+	}
+	_, err = s.ApplyRules(ctx, false, "all_open", preview.ConfigRevision, preview.PreviewToken, uuid.NewString())
+	if api, ok := err.(*APIError); !ok || api.Status != 409 {
+		t.Fatalf("expected stale destination conflict, got %v", err)
+	}
+	if got, _, n := testCurrentRuleOwner(t, s, ctx, asset); got != 0 || n != 0 {
+		t.Fatal("stale target confirmation created an ownership record")
+	}
+}
+
+func TestLegacyRuleReportsMovedBusinessLine(t *testing.T) {
+	s, ctx := testOrgStore(t)
+	from, to := testDepartment(t, s, ctx), testDepartment(t, s, ctx)
+	line := testChange(t, s, ctx, "business_line", 0, 0, BusinessLine{Name: "旧迁移", Code: uuid.NewString(), DepartmentID: from.EntityID})
+	r := testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: uuid.NewString() + ".legacy.invalid", DepartmentID: from.EntityID, BusinessLineID: &line.EntityID, Active: true})
+	// Previous releases moved this projection while leaving the live rule on its old department.
+	if _, err := s.DB.ExecContext(ctx, "UPDATE org.business_line SET department_id=$2 WHERE id=$1", line.EntityID, to.EntityID); err != nil {
+		t.Fatal(err)
+	}
+	current, err := loadRulesForLine(ctx, s.DB, &line.EntityID)
+	if err != nil || len(current) != 1 || !current[0].TargetUnavailable || current[0].TargetIssue != "目标业务线已迁至其他部门" {
+		t.Fatalf("legacy mismatch diagnosis: %+v, %v", current, err)
+	}
+	if got := MatchRules(RuleAsset{Domains: []string{r.MatchValue}}, current); got.Status != "unmatched" {
+		t.Fatalf("legacy inconsistent target accepted: %+v", got)
 	}
 }

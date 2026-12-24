@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 // 本文件是投递任务的领取与状态流转。
@@ -315,7 +315,7 @@ func (d *DB) MarkDeliveriesSentWithEmailResults(ctx context.Context, ids []int64
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE notification_deliveries
-SET state=$1, sent_at=now(), last_error=$2, email_recipient_results=$3 WHERE id IN (`+ph+`)`, append([]any{NotifyStateSent, truncateNotifyError(warning), raw}, args...)...)
+SET state=$1, sent_at=now(), last_error=$2, email_recipient_results=$3 WHERE id IN (`+ph+`) AND state<>$1`, append([]any{NotifyStateSent, truncateNotifyError(warning), raw}, args...)...)
 	if err != nil {
 		return err
 	}

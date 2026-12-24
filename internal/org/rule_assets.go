@@ -119,7 +119,7 @@ func beginRuleOperation(ctx context.Context, tx *sql.Tx, kind, key string, reque
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return "", at, nil, err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'admin','ARTEX','ARTEX 管理员','running',$4) RETURNING id`, key, hash, kind, at).Scan(&op)
+	err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'admin','lynol','lynol 管理员','running',$4) RETURNING id`, key, hash, kind, at).Scan(&op)
 	return op, at, nil, err
 }
 func finishRuleOperation(ctx context.Context, tx *sql.Tx, op string, result any, configChanged bool) error {

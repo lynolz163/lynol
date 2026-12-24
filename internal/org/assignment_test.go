@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// All fixtures use the disposable database selected by ARTEX_ORG_TEST_DSN.
+// All fixtures use the disposable database selected by LYNOL_ORG_TEST_DSN.
 func testAssignmentAssets(t *testing.T, s *Store, ctx context.Context, count int) ([]int64, string) {
 	t.Helper()
 	prefix := "batch-" + uuid.NewString()
@@ -734,5 +734,28 @@ func TestAssignmentIndependentQueuedBatchesShareConfigurationRevision(t *testing
 	}
 	if n := testAssignmentCount(t, s, ctx, append(firstIDs, secondIDs...), "voided_at IS NULL AND valid_to IS NULL"); n != 1002 {
 		t.Fatalf("only %d of 1002 assets committed", n)
+	}
+}
+
+func TestAssignmentUndoRejectsMigratedPreviousLine(t *testing.T) {
+	s, ctx := testOrgStore(t)
+	from := testDepartment(t, s, ctx)
+	to := testDepartment(t, s, ctx)
+	line := testChange(t, s, ctx, "business_line", 0, 0, BusinessLine{Name: "原业务线", Code: uuid.NewString(), DepartmentID: from.EntityID})
+	ids, _ := testAssignmentAssets(t, s, ctx, 1)
+	initial := testAssignmentRequest(ids, from.EntityID)
+	initial.BusinessLineID = &line.EntityID
+	testAssignmentConfirm(t, s, ctx, testAssignmentPreview(t, s, ctx, initial))
+	transfer := testAssignmentConfirm(t, s, ctx, testAssignmentPreview(t, s, ctx, testAssignmentRequest(ids, to.EntityID)))
+	if _, err := s.Change(ctx, Command{Kind: "business_line", Action: "migrate", ID: line.EntityID, Revision: 1, ReceiverID: &to.EntityID, ConfirmImpact: true, IdempotencyKey: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	before := testAssignmentSnapshot(t, s, ctx)
+	_, err := s.UndoAssignment(ctx, transfer.OperationID, uuid.NewString())
+	if api, ok := err.(*APIError); !ok || api.Status != 409 {
+		t.Fatalf("expected conflict for former department/line pair, got %v", err)
+	}
+	if testAssignmentSnapshot(t, s, ctx) != before {
+		t.Fatal("rejected undo changed current ownership, history or audit")
 	}
 }

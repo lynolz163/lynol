@@ -39,6 +39,7 @@ import {
   type OrgScope,
   orgAPI,
   orgAssetAPI,
+  ruleStatusLabel,
 } from "@/lib/org";
 import { radixOverlayWasOpenAtPointerDown } from "@/lib/utils";
 
@@ -373,12 +374,14 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
       setSyncing(false);
     }
   }
-  async function previewApplication() {
+  async function previewApplication(message = "") {
+    setApplication(null);
     setApplyBusy(true);
     setApplyError("");
     try {
       setApplication(await orgAssetAPI.previewApplication(includeOwned, scope));
       setApplyKey(clientRequestID());
+      setApplyError(message);
     } catch (e) {
       setApplyError((e as Error).message);
     } finally {
@@ -390,7 +393,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
     setApplyBusy(true);
     setApplyError("");
     try {
-      const result = await orgAssetAPI.applyRules(includeOwned, scope, application.config_revision, applyKey);
+      const result = await orgAssetAPI.applyRules(includeOwned, scope, application, applyKey);
       setApplyOpen(false);
       setRefresh((value) => value + 1);
       await onChanged().catch(() => toast.warning("操作已完成，组织列表暂时未刷新"));
@@ -398,8 +401,12 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
         duration: 5000,
       });
     } catch (e) {
-      setApplyError((e as Error).message);
       setApplication(null);
+      if ((e as OrgAPIError).code === "conflict") {
+        await previewApplication("预览已更新，请核对资产数量和目标归属后再次确认。");
+      } else {
+        setApplyError((e as Error).message);
+      }
     } finally {
       setApplyBusy(false);
     }
@@ -537,7 +544,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
                 onClick={() => void syncAssets()}
               >
                 <RefreshCw className={`size-4 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "同步中…" : "同步 ARTEX 资产"}
+                {syncing ? "同步中…" : "同步 lynol 资产"}
                 {!!page?.unsynced_count && <span className="ml-1">({page.unsynced_count})</span>}
               </Button>
             </>
@@ -811,7 +818,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
             ) : (
               !page?.items.length && (
                 <p className="p-12 text-center text-muted-foreground text-sm">
-                  没有符合条件的资产{!page?.last_synced_at && "，可先同步 ARTEX 资产"}
+                  没有符合条件的资产{!page?.last_synced_at && "，可先同步 lynol 资产"}
                 </p>
               )
             )}
@@ -903,9 +910,7 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
                     <td>{targetName(rule)}</td>
                     <td>{rule.priority}</td>
                     <td>
-                      <Badge variant={rule.active ? "secondary" : "outline"}>
-                        {rule.target_unavailable ? "目标已停用" : rule.active ? "已启用" : "已停用"}
-                      </Badge>
+                      <Badge variant={rule.active ? "secondary" : "outline"}>{ruleStatusLabel(rule)}</Badge>
                     </td>
                     <td>
                       <Button
@@ -1322,6 +1327,18 @@ export function OrgAssets({ directory, onChanged }: { directory: OrgDirectory; o
                   </div>
                 ))}
               </div>
+              {application.targets.length > 0 && (
+                <div>
+                  <p className="mb-1 text-sm font-medium">将归属到</p>
+                  <ul className="max-h-24 overflow-auto text-muted-foreground text-sm">
+                    {application.targets.map((target) => (
+                      <li key={`${target.department_id}-${target.business_line_id}`}>
+                        {targetName(target)} · {target.count} 个资产
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {previewTable(application.items)}
               <p className="text-muted-foreground text-xs">
                 计数覆盖全部资产，明细最多展示 100 个。冲突资产保留原归属。

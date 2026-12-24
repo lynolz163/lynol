@@ -3,7 +3,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 // helper: intent/fact node

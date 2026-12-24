@@ -42,7 +42,7 @@ func undoRuleTx(ctx context.Context, tx *sql.Tx, id int64, oldJSON []byte, origi
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return ChangeResult{}, err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at,undo_of) VALUES($1,$2,'rule_undo','admin','ARTEX','ARTEX 管理员','running',$3,$4) RETURNING id`, key, digest, at, original).Scan(&op)
+	err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at,undo_of) VALUES($1,$2,'rule_undo','admin','lynol','lynol 管理员','running',$3,$4) RETURNING id`, key, digest, at, original).Scan(&op)
 	if err != nil {
 		return ChangeResult{}, err
 	}
@@ -58,7 +58,7 @@ func undoRuleTx(ctx context.Context, tx *sql.Tx, id int64, oldJSON []byte, origi
 	} else {
 		cidr = restored.MatchValue
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'ARTEX 管理员') RETURNING id`, id, restored.MatchType, domain, cidr, restored.DepartmentID, restored.BusinessLineID, restored.Priority, restored.Active, at, op).Scan(&restored.RevisionID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'lynol 管理员') RETURNING id`, id, restored.MatchType, domain, cidr, restored.DepartmentID, restored.BusinessLineID, restored.Priority, restored.Active, at, op).Scan(&restored.RevisionID)
 	if err != nil {
 		return ChangeResult{}, err
 	}

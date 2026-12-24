@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
+	"github.com/lynolz163/lynol/agent"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/evidence"
 	actool "github.com/Autumn-27/norma/tool"
 )
 

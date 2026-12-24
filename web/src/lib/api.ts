@@ -1,3 +1,4 @@
+import { EventSource as FetchEventSource } from "eventsource";
 // Real backend client. /api/* is proxied to the Go backend (next.config rewrites).
 // Returns the domain types in lib/types.ts. Shapes match the backend handlers;
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
@@ -116,7 +117,7 @@ import type {
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("artex_token");
+  return localStorage.getItem("lynol_token");
 }
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -138,8 +139,8 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (r.status === 401) {
     if (typeof window !== "undefined") {
-      localStorage.removeItem("artex_token");
-      document.cookie = "artex_token=; path=/; max-age=0";
+      localStorage.removeItem("lynol_token");
+      document.cookie = "lynol_token=; path=/; max-age=0";
       window.location.href = "/login";
     }
     throw new Error("未授权");
@@ -161,25 +162,9 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
-// sseUrl builds a URL for Server-Sent Events streams.
-//
-// Production (static export / Docker): the Go backend serves the web UI *and* the
-// SSE streams on the same port, so we default to a same-origin (relative) URL.
-// This is what makes reverse-proxy deploys work: a page loaded from
-// https://<domain>/ connects to https://<domain>/api/..., which the proxy forwards
-// to the backend — no need to expose :8787 publicly. Hardcoding :8787 here used to
-// break exactly that (https://<domain>:8787/... is unreachable when only 443 is open).
-//
-// Dev (next dev): SSE must NOT go through the Next.js `/api` rewrite — that proxy
-// buffers the streamed response, so event frames never reach the browser (the
-// EventSource opens but receives 0 messages). So in dev only we connect straight
-// to the Go backend on :8787, whose CORS is open.
-//
-// Override either default with NEXT_PUBLIC_SSE_BASE (set it to "" to force same-origin).
-// Token is appended as ?token= because SSE can't carry cookies cross-origin.
 // mockReport returns a canned Markdown report for the demo.
 function mockReport(_task?: string): string {
-  return `# ARTEX 渗透测试报告 — Acme Corp
+  return `# lynol 渗透测试报告 — Acme Corp
 
 ## 概览
 - 范围：acme.com（含 www / admin / api / shop / vpn 子域）
@@ -200,15 +185,20 @@ function mockReport(_task?: string): string {
 > （demo）本报告由 mock 数据生成，仅用于界面演示。`;
 }
 
-export function sseUrl(path: string): string {
-  const base =
-    process.env.NEXT_PUBLIC_SSE_BASE ??
-    (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
-      ? `${window.location.protocol}//${window.location.hostname}:8787`
-      : "");
+// Use the same bearer as ordinary API requests, including when the browser
+// still has a session in localStorage but its cookie has expired.
+export function openEventStream(path: string) {
+  const base = process.env.NEXT_PUBLIC_SSE_BASE ??
+    (process.env.NODE_ENV !== "production" ? `${window.location.protocol}//${window.location.hostname}:8787` : "");
+  const url = new URL(base + path, window.location.origin);
   const token = getToken();
-  const sep = path.includes("?") ? "&" : "?";
-  return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+  return new FetchEventSource(url, {
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+      return fetch(input, { ...init, headers, credentials: "same-origin", redirect: "error" });
+    },
+  });
 }
 
 const get = <T>(p: string) => http<T>(p);
@@ -594,7 +584,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(value),
     }),
-  findingReports: () => get<{ items: SavedFindingReport[] }>("/exploration/finding-reports"),
+  findingReports: (kind = "all", page = 1, pageSize = 50) => {
+    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (kind !== "all") params.set("kind", kind);
+    return get<{ items: SavedFindingReport[]; total: number }>(`/exploration/finding-reports?${params}`);
+  },
   generateFindingReport: (kind: "weekly" | "monthly", filter: FindingMetricsFilter) =>
     post<{ id: number }>("/exploration/finding-reports", { kind, filter }),
   findingReport: (id: number) => get<SavedFindingReport>(`/exploration/finding-reports/${id}`),

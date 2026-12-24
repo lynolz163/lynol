@@ -28,7 +28,7 @@ func htmlSeverityColor(severity string) string {
 // htmlTitle 返回邮件主题。
 func htmlTitle(m Message) string {
 	if m.OwnerDispatch != nil {
-		return fmt.Sprintf("[ARTEX] 漏洞下发 · %s · %d 个待处置漏洞", OneLine(m.OwnerDispatch.RecipientName, 100), len(m.Items))
+		return fmt.Sprintf("[lynol] 漏洞下发 · %s · %d 个待处置漏洞", OneLine(m.OwnerDispatch.RecipientName, 100), len(m.Items))
 	}
 	return markdownTitle(m)
 }

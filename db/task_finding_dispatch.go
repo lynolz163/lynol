@@ -107,10 +107,16 @@ func taskFindingMilestoneTx(ctx context.Context, tx *sql.Tx, taskID int64, recor
 		TaskID:         strconv.FormatInt(taskID, 10),
 		SeverityCounts: map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0},
 	}
-	query := `SELECT COALESCE(name,''),status,now() FROM tasks WHERE id=$1 AND deleted_at IS NULL`
-	if lock {
-		query += ` FOR UPDATE`
+	state, err := taskArchiveWriteStateTx(tx, taskID, lock)
+	switch {
+	case errors.Is(err, sql.ErrNoRows), state == "deleted":
+		return p, nil, time.Time{}, ErrTaskNotFound
+	case err != nil:
+		return p, nil, time.Time{}, err
+	case state != "":
+		return p, nil, time.Time{}, ErrTaskArchiveState
 	}
+	query := `SELECT COALESCE(name,''),status,now() FROM tasks WHERE id=$1 AND deleted_at IS NULL`
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, query, taskID).Scan(&p.TaskName, &p.TaskStatus, &now); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

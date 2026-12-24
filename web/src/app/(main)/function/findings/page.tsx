@@ -71,7 +71,7 @@ import {
   UNASSIGNED_TASK,
 } from "./_components/findings-table";
 
-const FINDING_LIST_PREFERENCE_KEY = "artex_finding_list_preferences";
+const FINDING_LIST_PREFERENCE_KEY = "lynol_finding_list_preferences";
 
 const BATCH_MILESTONES = [
   {

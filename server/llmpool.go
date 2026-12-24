@@ -4,9 +4,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmpool"
+	"github.com/lynolz163/lynol/agent"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/llmpool"
 	"github.com/Autumn-27/norma/llm"
 )
 

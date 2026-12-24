@@ -257,8 +257,8 @@ function taskControlAction(status: TaskStatus): "pause" | "resume" | null {
 type TaskSortField = "id" | "created" | "duration" | "status";
 
 const TASK_SORT_FIELDS: readonly TaskSortField[] = ["id", "created", "duration", "status"];
-const TASK_SORT_PREFERENCE_KEY = "artex_task_list_sort";
-const TASK_FILTER_PREFERENCE_KEY = "artex_task_list_filters";
+const TASK_SORT_PREFERENCE_KEY = "lynol_task_list_sort";
+const TASK_FILTER_PREFERENCE_KEY = "lynol_task_list_filters";
 
 const TASK_STATUS_RANK = new Map(STATUS_OPTIONS.map((option, index) => [option.value, index]));
 
@@ -1489,7 +1489,7 @@ function ArchiveConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{count === 1 ? "归档任务" : `归档 ${count} 个任务`}</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">
-            归档会停止任务调度，将图谱、LLM 历史、文件以及独占资产和流量压缩到本地冷存储。归档完成后可从“已归档”中还原。
+            归档会停止任务调度，将图谱、LLM 历史、文件以及独占资产和流量压缩到本地冷存储。归档完成后可从“已归档”中还原。请先结束进行中的复测。新归档会保留每轮复测的备注、证据、结论和时间。v1 至 v3 旧包还原后，系统会从同库流转记录和原会话找回复测历史。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -1934,6 +1934,11 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                     <TableCell>
                       <div className="flex min-w-0 flex-col gap-1.5">
                         <ArchiveStateBadge state={archive.state} />
+                        {canRestore && archive.format_version < 4 && (
+                          <p className="text-muted-foreground text-xs">
+                            此旧包的复测明细取自同库保留的流转记录和原会话。
+                          </p>
+                        )}
                         {processing && <Progress value={archive.progress} />}
                         {archive.error && (
                           <p className="text-destructive text-xs [overflow-wrap:anywhere]">{archive.error}</p>

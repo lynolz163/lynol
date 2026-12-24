@@ -2,7 +2,10 @@ package org
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 )
 
@@ -57,7 +60,7 @@ func (s *Store) PreviewRule(ctx context.Context, r Rule) (RulePreview, error) {
 }
 
 func previewApplication(ctx context.Context, q reader, include bool, scope string) (RuleApplication, []RuleAssetView, []Rule, error) {
-	out := RuleApplication{Scope: scope, Items: []RuleAssetView{}}
+	out := RuleApplication{Scope: scope, Items: []RuleAssetView{}, Targets: []AssignmentTransfer{}}
 	if err := q.QueryRowContext(ctx, "SELECT config_revision FROM org.sync_state WHERE singleton").Scan(&out.ConfigRevision); err != nil {
 		return out, nil, nil, err
 	}
@@ -69,6 +72,13 @@ func previewApplication(ctx context.Context, q reader, include bool, scope strin
 	if err != nil {
 		return out, nil, nil, err
 	}
+	secret, err := previewSecret(ctx, q)
+	if err != nil {
+		return out, nil, nil, err
+	}
+	signature := hmac.New(sha256.New, secret)
+	signature.Write([]byte(jsonValue([]any{include, scope, out.ConfigRevision})))
+	targetIndices := map[string]int{}
 	eligible := []RuleAssetView{}
 	for _, a := range assets {
 		if err = ctx.Err(); err != nil {
@@ -108,6 +118,16 @@ func previewApplication(ctx context.Context, q reader, include bool, scope strin
 				if scope == "all_open" {
 					out.AffectedOpen += a.Open
 				}
+				// loadRuleAssets orders by ID. Sign every planned write, including those beyond the display limit.
+				signature.Write([]byte(jsonValue([]any{a.AssetID, a.OwnershipRevision, desired.RevisionID, desired.DepartmentID, desired.BusinessLineID})))
+				targetKey := jsonValue([]*int64{a.Match.DepartmentID, a.Match.BusinessLineID})
+				index, exists := targetIndices[targetKey]
+				if !exists {
+					index = len(out.Targets)
+					targetIndices[targetKey] = index
+					out.Targets = append(out.Targets, AssignmentTransfer{DepartmentID: a.Match.DepartmentID, BusinessLineID: a.Match.BusinessLineID})
+				}
+				out.Targets[index].Count++
 				eligible = append(eligible, a)
 			}
 		}
@@ -115,6 +135,8 @@ func previewApplication(ctx context.Context, q reader, include bool, scope strin
 			out.Items = append(out.Items, a)
 		}
 	}
+	signature.Write([]byte(jsonValue(out.AffectedOpen)))
+	out.PreviewToken = hex.EncodeToString(signature.Sum(nil))
 	return out, eligible, rules, nil
 }
 func (s *Store) ApplyRulesPreview(ctx context.Context, include bool, scope string) (RuleApplication, error) {
@@ -130,16 +152,17 @@ func (s *Store) ApplyRulesPreview(ctx context.Context, include bool, scope strin
 	out, _, _, err := previewApplication(ctx, tx, include, scope)
 	return out, err
 }
-func (s *Store) ApplyRules(ctx context.Context, include bool, scope string, revision int64, key string) (RuleApplication, error) {
+func (s *Store) ApplyRules(ctx context.Context, include bool, scope string, revision int64, previewToken, key string) (RuleApplication, error) {
 	scope, err := normalizedScope(scope)
 	if err != nil {
 		return RuleApplication{}, err
 	}
 	request := struct {
-		Include  bool
-		Scope    string
-		Revision int64
-	}{include, scope, revision}
+		Include      bool
+		Scope        string
+		Revision     int64
+		PreviewToken string `json:",omitempty"`
+	}{include, scope, revision, previewToken}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return RuleApplication{}, err
@@ -160,6 +183,9 @@ func (s *Store) ApplyRules(ctx context.Context, include bool, scope string, revi
 	}
 	if out.ConfigRevision != revision {
 		return out, conflict("配置已变化，请重新预览")
+	}
+	if !hmac.Equal([]byte(out.PreviewToken), []byte(previewToken)) {
+		return out, conflict("资产或目标归属已变化，请核对最新预览后确认")
 	}
 	out.OperationID = op
 	for _, a := range assets {

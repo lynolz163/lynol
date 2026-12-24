@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 func TestFindingMetricsAssignmentAtEventTime(t *testing.T) {

@@ -14,16 +14,18 @@ import (
 )
 
 type Rule struct {
-	ID                int64  `json:"id"`
-	Revision          int64  `json:"revision"`
-	RevisionID        int64  `json:"revision_id"`
-	MatchType         string `json:"match_type"`
-	MatchValue        string `json:"match_value"`
-	DepartmentID      int64  `json:"department_id"`
-	BusinessLineID    *int64 `json:"business_line_id"`
-	Priority          int    `json:"priority"`
-	Active            bool   `json:"active"`
-	TargetUnavailable bool   `json:"target_unavailable"`
+	ID                  int64  `json:"id"`
+	Revision            int64  `json:"revision"`
+	RevisionID          int64  `json:"revision_id"`
+	MatchType           string `json:"match_type"`
+	MatchValue          string `json:"match_value"`
+	DepartmentID        int64  `json:"department_id"`
+	BusinessLineID      *int64 `json:"business_line_id"`
+	Priority            int    `json:"priority"`
+	Active              bool   `json:"active"`
+	TargetUnavailable   bool   `json:"target_unavailable"`
+	TargetIssue         string `json:"target_issue,omitempty"`
+	DisabledOnMigration bool   `json:"disabled_on_migration,omitempty"`
 }
 type RuleAsset struct {
 	AssetID int64
@@ -51,16 +53,18 @@ type RulePreview struct {
 	Items           []RuleAssetView `json:"items"`
 }
 type RuleApplication struct {
-	ConfigRevision int64           `json:"config_revision"`
-	Assigned       int             `json:"assigned"`
-	Unchanged      int             `json:"unchanged"`
-	Conflicts      int             `json:"conflicts"`
-	Protected      int             `json:"protected"`
-	Unmatched      int             `json:"unmatched"`
-	AffectedOpen   int64           `json:"affected_open"`
-	Scope          string          `json:"scope"`
-	OperationID    string          `json:"operation_id,omitempty"`
-	Items          []RuleAssetView `json:"items"`
+	ConfigRevision int64                `json:"config_revision"`
+	PreviewToken   string               `json:"preview_token"`
+	Assigned       int                  `json:"assigned"`
+	Unchanged      int                  `json:"unchanged"`
+	Conflicts      int                  `json:"conflicts"`
+	Protected      int                  `json:"protected"`
+	Unmatched      int                  `json:"unmatched"`
+	AffectedOpen   int64                `json:"affected_open"`
+	Scope          string               `json:"scope"`
+	Targets        []AssignmentTransfer `json:"targets"`
+	OperationID    string               `json:"operation_id,omitempty"`
+	Items          []RuleAssetView      `json:"items"`
 }
 
 // ValidateRule normalizes the external rule once at the public service boundary.
@@ -75,6 +79,8 @@ func ValidateRule(r *Rule) error {
 		return bad("business_line_id", "请选择有效业务线")
 	}
 	r.TargetUnavailable = false
+	r.TargetIssue = ""
+	r.DisabledOnMigration = false
 	value := strings.TrimSpace(r.MatchValue)
 	switch r.MatchType {
 	case "domain":
@@ -220,9 +226,16 @@ func MatchRules(a RuleAsset, rules []Rule) RuleMatch {
 }
 
 func loadRules(ctx context.Context, q reader) ([]Rule, error) {
+	return loadRulesForLine(ctx, q, nil)
+}
+
+func loadRulesForLine(ctx context.Context, q reader, lineID *int64) ([]Rule, error) {
 	rows, err := q.QueryContext(ctx, `SELECT r.id,r.revision,h.id,h.match_type,COALESCE(h.domain_pattern,h.ip_cidr::text),h.department_id,h.business_line_id,h.priority,h.active,
- (NOT d.active OR (h.business_line_id IS NOT NULL AND (NOT b.active OR b.department_id<>h.department_id))) target_unavailable
- FROM org.attribution_rule r JOIN org.attribution_rule_revision h ON h.rule_id=r.id AND h.valid_to IS NULL AND h.voided_at IS NULL JOIN org.department d ON d.id=h.department_id LEFT JOIN org.business_line b ON b.id=h.business_line_id ORDER BY r.id`)
+ CASE WHEN NOT d.active THEN '目标部门已停用' WHEN NOT b.active THEN '目标业务线已停用'
+ WHEN b.department_id<>h.department_id THEN '目标业务线已迁至其他部门' ELSE '' END,
+ CASE WHEN h.active THEN false ELSE EXISTS(SELECT 1 FROM org.audit_log a WHERE a.object_type='rule' AND a.object_id=r.id::text AND a.operation_id=h.operation_id AND a.action='disable_on_migration') END
+ FROM org.attribution_rule r JOIN org.attribution_rule_revision h ON h.rule_id=r.id AND h.valid_to IS NULL AND h.voided_at IS NULL JOIN org.department d ON d.id=h.department_id LEFT JOIN org.business_line b ON b.id=h.business_line_id
+ WHERE ($1::bigint IS NULL OR h.business_line_id=$1) ORDER BY r.id`, lineID)
 	if err != nil {
 		return nil, err
 	}
@@ -230,9 +243,10 @@ func loadRules(ctx context.Context, q reader) ([]Rule, error) {
 	out := []Rule{}
 	for rows.Next() {
 		var r Rule
-		if err = rows.Scan(&r.ID, &r.Revision, &r.RevisionID, &r.MatchType, &r.MatchValue, &r.DepartmentID, &r.BusinessLineID, &r.Priority, &r.Active, &r.TargetUnavailable); err != nil {
+		if err = rows.Scan(&r.ID, &r.Revision, &r.RevisionID, &r.MatchType, &r.MatchValue, &r.DepartmentID, &r.BusinessLineID, &r.Priority, &r.Active, &r.TargetIssue, &r.DisabledOnMigration); err != nil {
 			return nil, err
 		}
+		r.TargetUnavailable = r.TargetIssue != ""
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -305,26 +319,8 @@ func (s *Store) SaveRule(ctx context.Context, r Rule, key string) (RuleSaveResul
 			return RuleSaveResult{}, conflict("规则已被修改，请刷新后重试")
 		}
 		old = *previous
-		if _, err = tx.ExecContext(ctx, "UPDATE org.attribution_rule_revision SET valid_to=$2 WHERE rule_id=$1 AND valid_to IS NULL AND voided_at IS NULL", r.ID, at); err != nil {
-			return RuleSaveResult{}, err
-		}
-		r.Revision++
-		if _, err = tx.ExecContext(ctx, "UPDATE org.attribution_rule SET revision=$2 WHERE id=$1", r.ID, r.Revision); err != nil {
-			return RuleSaveResult{}, err
-		}
-	} else {
-		if err = tx.QueryRowContext(ctx, "INSERT INTO org.attribution_rule(created_by) VALUES('ARTEX 管理员') RETURNING id,revision").Scan(&r.ID, &r.Revision); err != nil {
-			return RuleSaveResult{}, err
-		}
 	}
-	var domain, cidr any
-	if r.MatchType == "domain" {
-		domain = r.MatchValue
-	} else {
-		cidr = r.MatchValue
-	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'ARTEX 管理员') RETURNING id`, r.ID, r.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, r.Priority, r.Active, at, op).Scan(&r.RevisionID)
-	if err != nil {
+	if err = appendRuleVersion(ctx, tx, &r, op, at); err != nil {
 		return RuleSaveResult{}, err
 	}
 	if err = audit(ctx, tx, op, at, "rule", r.ID, "save", old, r); err != nil {
@@ -335,4 +331,29 @@ func (s *Store) SaveRule(ctx context.Context, r Rule, key string) (RuleSaveResul
 		return v, err
 	}
 	return v, tx.Commit()
+}
+
+func appendRuleVersion(ctx context.Context, tx *sql.Tx, r *Rule, op string, at time.Time) error {
+	var err error
+	if r.ID != 0 {
+		if _, err = tx.ExecContext(ctx, "UPDATE org.attribution_rule_revision SET valid_to=$2 WHERE rule_id=$1 AND valid_to IS NULL AND voided_at IS NULL", r.ID, at); err != nil {
+			return err
+		}
+		r.Revision++
+		if _, err = tx.ExecContext(ctx, "UPDATE org.attribution_rule SET revision=$2 WHERE id=$1", r.ID, r.Revision); err != nil {
+			return err
+		}
+	} else {
+		if err = tx.QueryRowContext(ctx, "INSERT INTO org.attribution_rule(created_by) VALUES('lynol 管理员') RETURNING id,revision").Scan(&r.ID, &r.Revision); err != nil {
+			return err
+		}
+	}
+	var domain, cidr any
+	if r.MatchType == "domain" {
+		domain = r.MatchValue
+	} else {
+		cidr = r.MatchValue
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'lynol 管理员') RETURNING id`, r.ID, r.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, r.Priority, r.Active, at, op).Scan(&r.RevisionID)
+	return err
 }

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	orgreport "github.com/Autumn-27/artex/internal/report"
+	"github.com/lynolz163/lynol/db"
+	orgreport "github.com/lynolz163/lynol/internal/report"
 )
 
 func (s *Server) findingHistory(w http.ResponseWriter, r *http.Request) {

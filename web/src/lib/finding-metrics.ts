@@ -117,6 +117,23 @@ export interface FindingMetricsReport {
   sla: FindingSLA | null;
 }
 
+export function findingMetricsComparison(current: FindingMetricsReport, previous: FindingMetricsReport, days: number) {
+  // Older responses and the preview expose snapshot coverage on each trend point.
+  const missing = (r: FindingMetricsReport) =>
+    Math.max(
+      days - r.trend.length,
+      r.data_quality?.missing_snapshot_days ?? days - r.trend.filter((day) => day.open !== null).length,
+    );
+  const currentMissing = missing(current);
+  const previousMissing = missing(previous);
+  return {
+    current,
+    previous: currentMissing === 0 && previousMissing === 0 ? previous : undefined,
+    currentMissing,
+    previousMissing,
+  };
+}
+
 export const findingSeverityLabels = { critical: "严重", high: "高危", medium: "中危", low: "低危" };
 export const findingStageLabels: Record<string, string> = {
   dispatch: "发现 / 重开 → 下发",
@@ -181,7 +198,7 @@ export interface SavedFindingReport {
   department_id?: number | null;
   source_snapshot_ids?: number[];
   delivery_context?: {
-    state: "ready" | "unavailable" | "queued";
+    state: "ready" | "unavailable" | "queued" | "historical_recovery";
     department_id: number;
     head_id: number | null;
     head_name: string;
@@ -210,6 +227,7 @@ export interface FindingResponsibilityOptions {
 }
 export const emptyFindingFilter: FindingMetricsFilter = { severity: "", business_line: "", assignee: "" };
 export const findingDeliveryLabels: Record<string, string> = {
+  historical_recovery: "历史补录",
   unavailable: "未配置投递",
   ready: "可投递",
   queued: "等待推送",

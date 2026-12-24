@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 type Store struct{ DB *sql.DB }

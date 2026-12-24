@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 func (d *DB) QueueOwnerDispatch(ctx context.Context, in OwnerDispatchConfirm) (OwnerDispatchBatch, error) {
@@ -227,7 +229,7 @@ func (d *DB) RetryOwnerDispatch(ctx context.Context, id int64) (OwnerDispatchBat
 
 // MarkOwnerDispatchSentTx accompanies notification delivery acknowledgement.
 // The delivery status, first dispatch milestone and recipient audit commit once.
-// Existing dispatch times remain untouched, including manually supplied dates.
+// Each remediation cycle keeps its first dispatch, including a manually supplied date.
 func (d *DB) MarkOwnerDispatchSentTx(ctx context.Context, tx *sql.Tx, deliveryIDs []int64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,batch_id,name,email,findings,sent_at FROM finding_owner_dispatch_recipients
  WHERE delivery_id=ANY($1::bigint[]) AND state='sent' AND history_recorded_at IS NULL ORDER BY id FOR UPDATE`, deliveryIDs)
@@ -259,6 +261,25 @@ func (d *DB) MarkOwnerDispatchSentTx(ctx context.Context, tx *sql.Tx, deliveryID
 	if err != nil {
 		return err
 	}
+	// Archive queueing locks these same task rows. A receipt that arrives after
+	// queueing records delivery history only, even if the snapshot is still hot.
+	taskStates := map[int64]string{}
+	for _, r := range sent {
+		for _, f := range r.findings {
+			if f.TaskID != 0 {
+				taskStates[f.TaskID] = ""
+			}
+		}
+	}
+	for _, taskID := range slices.Sorted(maps.Keys(taskStates)) {
+		state, err := taskArchiveWriteStateTx(tx, taskID, true)
+		if errors.Is(err, sql.ErrNoRows) {
+			state = "deleted"
+		} else if err != nil {
+			return err
+		}
+		taskStates[taskID] = state
+	}
 	for _, r := range sent {
 		ids := make([]int64, 0, len(r.findings))
 		for _, f := range r.findings {
@@ -278,25 +299,32 @@ func (d *DB) MarkOwnerDispatchSentTx(ctx context.Context, tx *sql.Tx, deliveryID
 			discovered, cycle time.Time
 			dispatched, fixed *time.Time
 		}
-		states := []findingState{}
+		states := make(map[int64]findingState, len(ids))
 		for milestones.Next() {
 			var f findingState
 			if e = milestones.Scan(&f.id, &f.status, &f.discovered, &f.dispatched, &f.fixed, &f.cycle); e != nil {
 				milestones.Close()
 				return e
 			}
-			states = append(states, f)
+			states[f.id] = f
 		}
 		e = milestones.Err()
 		milestones.Close()
 		if e != nil {
 			return e
 		}
-		for _, f := range states {
+		for _, item := range r.findings {
+			f, exists := states[item.ID]
 			reason := ""
 			switch {
-			case f.dispatched != nil:
-				reason = "保留已有下发时间"
+			case taskStates[item.TaskID] == "deleted":
+				reason = "所属任务已删除，未写入下发时间"
+			case taskStates[item.TaskID] != "":
+				reason = "所属任务处于归档流程或已归档，未写入下发时间"
+			case !exists:
+				reason = "漏洞记录已移除，未写入下发时间"
+			case f.dispatched != nil && !f.dispatched.Before(f.cycle):
+				reason = "保留本轮首次下发时间"
 			case f.status != FindingPending && f.status != FindingInProgress && f.status != FindingConfirmed:
 				reason = "漏洞已不在待处置状态，保留生命周期时间"
 			default:
@@ -310,8 +338,9 @@ func (d *DB) MarkOwnerDispatchSentTx(ctx context.Context, tx *sql.Tx, deliveryID
 					return e
 				}
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO finding_history(finding_id,kind,actor,occurred_at,metadata)
- VALUES($1,'owner_email_sent','ARTEX 管理员',$2,jsonb_build_object('batch_id',$3::bigint,'recipient_name',$4::text,'recipient_email',$5::text,'dispatch_recorded',$6::boolean,'dispatch_reason',$7::text))`, f.id, r.at, r.batchID, r.name, r.email, reason == "", reason)
+			_, err = tx.ExecContext(ctx, `INSERT INTO finding_history(finding_id,kind,actor,occurred_at,metadata,event_key)
+ VALUES($1,'owner_email_sent','lynol 管理员',$2,jsonb_build_object('batch_id',$3::bigint,'recipient_name',$4::text,'recipient_email',$5::text,'dispatch_recorded',$6::boolean,'dispatch_reason',$7::text,'recipient_id',$8::bigint),'owner-mail:'||$8::bigint)
+ ON CONFLICT(finding_id,event_key) DO NOTHING`, item.ID, r.at, r.batchID, r.name, r.email, reason == "", reason, r.id)
 			if err != nil {
 				return err
 			}

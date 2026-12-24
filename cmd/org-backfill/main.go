@@ -1,5 +1,5 @@
 // Command org-backfill explicitly initializes old organization event snapshots.
-// It never starts ARTEX, applies schema, or connects without ARTEX_PG_DSN.
+// It never starts lynol, applies schema, or connects without LYNOL_PG_DSN.
 package main
 
 import (
@@ -13,12 +13,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/org"
+	"github.com/lynolz163/lynol/config"
+	"github.com/lynolz163/lynol/internal/org"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
+	config.ImportLegacyEnv()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -41,14 +43,14 @@ func run(parent context.Context, args []string, output, errors io.Writer) int {
 		fmt.Fprintln(errors, "请使用命名参数，timeout 须大于 0 且不超过 1 小时")
 		return 2
 	}
-	dsn := os.Getenv("ARTEX_PG_DSN")
+	dsn := os.Getenv("LYNOL_PG_DSN")
 	if dsn == "" {
-		fmt.Fprintln(errors, "请明确设置 ARTEX_PG_DSN；本工具不自动读取服务配置或创建数据库")
+		fmt.Fprintln(errors, "请明确设置 LYNOL_PG_DSN；本工具不自动读取服务配置或创建数据库")
 		return 2
 	}
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		fmt.Fprintln(errors, "ARTEX_PG_DSN 格式不正确")
+		fmt.Fprintln(errors, "LYNOL_PG_DSN 格式不正确")
 		return 2
 	}
 	config.ConnectTimeout = 10 * time.Second

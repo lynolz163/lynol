@@ -79,7 +79,7 @@ let directory: ResponsibilityDirectory = {
   })),
 };
 const active = (finding: Finding) => ["pending", "in_progress", "confirmed"].includes(finding.status);
-const storageKey = "artex-responsibility-preview-v1";
+const storageKey = "lynol-responsibility-preview-v1";
 let loaded = false;
 const conflicts = new Set<string>();
 

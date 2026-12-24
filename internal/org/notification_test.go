@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
@@ -31,7 +31,7 @@ func notificationCommand(t *testing.T, department Department, drafts []map[strin
 
 func notificationEmailDraft(name, secret string) map[string]any {
 	return map[string]any{"client_key": uuid.NewString(), "id": 0, "name": name, "kind": "email", "enabled": true,
-		"config": map[string]any{"host": "smtp.example.invalid", "port": 465, "from": "artex@example.invalid", "to": []any{"shared@example.invalid"}, "username": "fixture", "password": secret, "tls": true}}
+		"config": map[string]any{"host": "smtp.example.invalid", "port": 465, "from": "lynol@example.invalid", "to": []any{"shared@example.invalid"}, "username": "fixture", "password": secret, "tls": true}}
 }
 
 func TestOrganizationNotificationDraftSaveIsAtomicIdempotentAndUndoable(t *testing.T) {

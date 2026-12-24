@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 	"golang.org/x/net/html"
 )
 
@@ -129,8 +129,8 @@ func taskReportDOCXText(t *testing.T, body []byte) string {
 }
 
 func TestTaskReportExportIncludesCompleteOwnScopeWithoutWrites(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("task report integration tests require explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("task report integration tests require explicit LYNOL_PG_DSN")
 	}
 	s, initial, request := trafficEvidenceServer(t)
 	finding, err := s.m.pg.GetFinding(initial.FindingID)
@@ -260,8 +260,8 @@ func TestTaskReportExportIncludesCompleteOwnScopeWithoutWrites(t *testing.T) {
 }
 
 func TestTaskReportExportAuthorizationValidationAndEmptyTask(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("task report integration tests require explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("task report integration tests require explicit LYNOL_PG_DSN")
 	}
 	s, initial, request := trafficEvidenceServer(t)
 	finding, err := s.m.pg.GetFinding(initial.FindingID)

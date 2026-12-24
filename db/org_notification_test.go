@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/org"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/internal/org"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
 func TestOrganizationManagedChannelsFanOutOnlyToTheirCurrentDepartments(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("explicit isolated ARTEX_PG_DSN required")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("explicit isolated LYNOL_PG_DSN required")
 	}
 	d, assets, _ := testSetup(t)
 	defer d.Close()

@@ -67,10 +67,10 @@ END $$;
 
 CREATE OR REPLACE FUNCTION journal_finding_changes() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    operator TEXT := COALESCE(NULLIF(current_setting('artex.finding_actor',true),''),'ARTEX 管理员');
+    operator TEXT := COALESCE(NULLIF(current_setting('lynol.finding_actor',true),''),'lynol 管理员');
 BEGIN
     IF TG_OP='DELETE' THEN
-        IF COALESCE(current_setting('artex.finding_archiving',true),'') <> 'true' THEN
+        IF COALESCE(current_setting('lynol.finding_archiving',true),'') <> 'true' THEN
             INSERT INTO finding_history(finding_id,kind,old_status,new_status,actor,occurred_at)
             VALUES (OLD.id,'removed',OLD.status,'removed',operator,now());
         END IF;
@@ -123,7 +123,7 @@ CREATE OR REPLACE FUNCTION journal_finding_retest() RETURNS trigger LANGUAGE plp
 BEGIN
     IF TG_OP='INSERT' THEN
         INSERT INTO finding_history(finding_id,event_key,kind,actor,occurred_at,metadata)
-        VALUES (NEW.finding_id,'retest:'||NEW.id||':retest_requested','retest_requested','ARTEX 管理员',
+        VALUES (NEW.finding_id,'retest:'||NEW.id||':retest_requested','retest_requested','lynol 管理员',
                 NEW.created_at,jsonb_build_object('retest_id',NEW.id)) ON CONFLICT DO NOTHING;
     END IF;
     IF NEW.started_at IS NOT NULL AND (TG_OP='INSERT' OR OLD.started_at IS NULL) THEN

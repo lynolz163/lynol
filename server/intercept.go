@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/llmrec"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/guard"
+	"github.com/lynolz163/lynol/intercept"
+	"github.com/lynolz163/lynol/llmrec"
 	"github.com/Autumn-27/norma/llm"
 )
 

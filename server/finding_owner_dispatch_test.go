@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 func TestOwnerDispatchAPIAuthenticationAndValidation(t *testing.T) {
@@ -54,8 +54,8 @@ func TestOwnerDispatchBatchFitsRequestLimit(t *testing.T) {
 }
 
 func TestOwnerDispatchAPIPreviewConfirmHistory(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("owner dispatch integration requires explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("owner dispatch integration requires explicit LYNOL_PG_DSN")
 	}
 	s, finding, request := trafficEvidenceServer(t)
 	pg := s.m.pg
@@ -67,7 +67,7 @@ func TestOwnerDispatchAPIPreviewConfirmHistory(t *testing.T) {
 	if _, err := pg.Exec(`UPDATE tasks SET status='done' WHERE id=$1`, taskID); err != nil {
 		t.Fatal(err)
 	}
-	channel, err := pg.SaveNotificationChannel(ctx, &db.NotificationChannel{Name: "Mail API fixture", Kind: "email", Config: json.RawMessage(`{"host":"smtp.example.invalid","port":587,"from":"artex@example.invalid","password":"should-not-be-exposed","to":["legacy@example.invalid"]}`), Mode: db.NotifyModeRealtime, Filter: json.RawMessage(`{}`)})
+	channel, err := pg.SaveNotificationChannel(ctx, &db.NotificationChannel{Name: "Mail API fixture", Kind: "email", Config: json.RawMessage(`{"host":"smtp.example.invalid","port":587,"from":"lynol@example.invalid","password":"should-not-be-exposed","to":["legacy@example.invalid"]}`), Mode: db.NotifyModeRealtime, Filter: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
 
 func ownerDispatchTestChannel(t *testing.T, d *DB) int64 {
 	t.Helper()
-	id, err := d.SaveNotificationChannel(t.Context(), &NotificationChannel{Name: "Owner dispatch test", Kind: "email", Config: json.RawMessage(`{"host":"smtp.example.invalid","port":587,"from":"artex@example.invalid","to":["must-not-receive@example.invalid"]}`), Mode: NotifyModeDigest, Filter: json.RawMessage(`{}`), RatePerMin: 60})
+	id, err := d.SaveNotificationChannel(t.Context(), &NotificationChannel{Name: "Owner dispatch test", Kind: "email", Config: json.RawMessage(`{"host":"smtp.example.invalid","port":587,"from":"lynol@example.invalid","to":["must-not-receive@example.invalid"]}`), Mode: NotifyModeDigest, Filter: json.RawMessage(`{}`), RatePerMin: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,12 @@ func TestOwnerDispatchCompletionPreservesLifecycleChronology(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := d.Exec(`INSERT INTO finding_history(finding_id,kind,actor,occurred_at,old_status,new_status) VALUES($1,'status_changed','test fixture',$2,'fixed','pending')`, newCycle, reopened); err != nil {
+	firstDispatch := created.Add(time.Hour)
+	if _, err := d.Exec(`UPDATE findings SET dispatched_at=$2 WHERE id=$1`, newCycle, firstDispatch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO finding_history(finding_id,kind,actor,occurred_at,metadata)
+		VALUES($1,'retest_completed','test fixture',$2,'{"status":"completed","verdict":"reproduced"}')`, newCycle, reopened); err != nil {
 		t.Fatal(err)
 	}
 	scope := OwnerDispatchScope{Scope: "tasks", TaskIDs: []int64{task.ID}, ChannelID: channel}
@@ -255,5 +261,117 @@ func TestOwnerDispatchCompletionPreservesLifecycleChronology(t *testing.T) {
 	}
 	if err = d.QueryRow(`SELECT dispatched_at FROM findings WHERE id=$1`, newCycle).Scan(&dispatch); err != nil || dispatch == nil || dispatch.Before(reopened) {
 		t.Fatal("prior cycle feedback incorrectly blocks new cycle", dispatch, err)
+	}
+	var events int
+	if err = d.QueryRow(`SELECT count(*) FROM finding_history WHERE finding_id=$1 AND kind='dispatched'`, newCycle).Scan(&events); err != nil || events != 2 {
+		t.Fatal("new-cycle dispatch journal", events, err)
+	}
+
+}
+
+func TestOwnerDispatchSentAcrossArchive(t *testing.T) {
+	d := taskDispatchDB(t)
+	ctx := t.Context()
+	task := taskDispatchTask(t, d)
+	other := taskDispatchTask(t, d)
+	for _, id := range []int64{task.ID, other.ID} {
+		if err := d.SetStatus(id, "done"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.EnsureLLMRecordsTable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureLLMUsageTable(); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().Add(-time.Hour)
+	cold := taskDispatchFinding(t, d, task.ID, FindingConfirmed, created)
+	hot := taskDispatchFinding(t, d, other.ID, FindingPending, created)
+	for _, id := range []int64{cold, hot} {
+		ownerDispatchTestContact(t, d, id, "同一收件人", "archive@example.invalid")
+	}
+	scope := OwnerDispatchScope{Scope: "tasks", TaskIDs: []int64{task.ID, other.ID}, ChannelID: ownerDispatchTestChannel(t, d)}
+	preview, err := d.PreviewOwnerDispatch(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deliveries [2]int64
+	for i := range deliveries {
+		batch, err := d.QueueOwnerDispatch(ctx, OwnerDispatchConfirm{OwnerDispatchScope: scope, Fingerprint: preview.Fingerprint,
+			RequestKey: fmt.Sprintf("archive-%d-%d", cold, i), SelectedFindingIDs: []int64{hot, cold}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.QueryRow(`SELECT delivery_id FROM finding_owner_dispatch_recipients WHERE batch_id=$1`, batch.ID).Scan(&deliveries[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, err := d.QueueTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Exec(`DELETE FROM task_archives WHERE id=$1`, archive.ID) })
+	if _, err := d.ClaimTaskArchiveJob(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := d.SnapshotTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RecordFindingMilestoneBatch(ctx, []int64{hot, cold}, "developer_fixed", nil); !errors.Is(err, ErrTaskArchiveState) {
+		t.Fatal("mixed batch accepted after snapshot", err)
+	}
+	if _, _, _, err := d.CreateFindingRetest(ctx, cold, "archive in progress"); !errors.Is(err, ErrTaskArchiveState) {
+		t.Fatal("retest accepted after snapshot", err)
+	}
+	if err := d.MarkDeliveriesSent(ctx, []int64{deliveries[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteTaskArchive(archive.ID, snapshot, "fixture", "fixture-checksum", 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := d.MarkDeliveriesSent(ctx, deliveries[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Old packages lack the detail table, but can still restore the finding and its mail journal.
+	snapshot.FormatVersion = 3
+	delete(snapshot.Tables, "finding_retests")
+	delete(snapshot.DataCounts, "finding_retests")
+	if _, err := d.QueueTaskArchiveRestore(archive.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ClaimTaskArchiveJob(ctx); err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := d.RestoreTaskArchive(archive.ID, snapshot, 0)
+	if err != nil || !strings.Contains(strings.Join(warnings, " "), "旧版归档") {
+		t.Fatal(warnings, err)
+	}
+	if err := d.CompleteTaskArchiveRestore(archive.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{cold, hot} {
+		var emails, milestoneEvents, archiveReasons int
+		var sentMatches bool
+		if err := d.QueryRow(`SELECT count(*),count(*) FILTER (WHERE metadata->>'dispatch_reason' LIKE '%归档%'),
+			bool_and(r.sent_at=h.occurred_at AND r.history_recorded_at=h.occurred_at)
+			FROM finding_history h JOIN finding_owner_dispatch_recipients r ON r.batch_id=(h.metadata->>'batch_id')::bigint
+			WHERE h.finding_id=$1 AND h.kind='owner_email_sent'`, id).Scan(&emails, &archiveReasons, &sentMatches); err != nil || emails != 2 || !sentMatches {
+			t.Fatal(id, emails, sentMatches, err)
+		}
+		f, err := d.GetFinding(id)
+		if err != nil || f == nil || f.DeveloperFixedAt != nil {
+			t.Fatal("mixed manual batch was not atomic", f, err)
+		}
+		if err := d.QueryRow(`SELECT count(*) FROM finding_history WHERE finding_id=$1 AND kind='dispatched'`, id).Scan(&milestoneEvents); err != nil {
+			t.Fatal(err)
+		}
+		if id == cold && (f.DispatchedAt != nil || milestoneEvents != 0 || archiveReasons != 2) ||
+			id == hot && (f.DispatchedAt == nil || milestoneEvents != 1 || archiveReasons != 0) {
+			t.Fatal("delivery lifecycle mismatch", id, f.DispatchedAt, milestoneEvents, archiveReasons)
+		}
 	}
 }

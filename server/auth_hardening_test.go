@@ -2,10 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/golang-jwt/jwt/v5"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -18,15 +21,116 @@ func TestCredentialSigningKeyRevokesOldToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !verifyJWT(token, oldKey) {
+	if _, err := sessionExpiry(token, oldKey); err != nil {
 		t.Fatal("original token rejected")
 	}
-	if verifyJWT(token, newKey) {
+	if _, err := sessionExpiry(token, newKey); err == nil {
 		t.Fatal("old token accepted after credential change")
 	}
-	if verifyJWT(token, key) {
+	if _, err := sessionExpiry(token, key); err == nil {
 		t.Fatal("credential-bound token accepted under legacy key")
 	}
+}
+
+func TestLiveStreamSessionLifetime(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	hash, err := bcrypt.GenerateFromPassword([]byte("fixture-old"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.pg.SetSetting(authPassKey, string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	defer m.pg.Exec(`DELETE FROM settings WHERE key=$1`, authPassKey)
+	s := &Server{m: m, jwtKey: []byte("local-test-key-for-streams")}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/logs/stream", s.sessionStream(s.streamLogs))
+	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
+	server := httptest.NewServer(s.requireAuth(mux))
+	defer server.Close()
+	client := &http.Client{Timeout: 22 * time.Second}
+	// The handler flushes headers once subscribed; reading to EOF observes
+	// actual stream closure. No heartbeat or log write is needed to end it.
+	open := func(token string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), "GET", server.URL+"/api/logs/stream", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: "lynol_token", Value: token})
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	closed := func(resp *http.Response) {
+		t.Helper()
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("stream status %d", resp.StatusCode)
+		}
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatalf("stream failed to close: %v", err)
+		}
+	}
+	old, err := signJWT(credentialSigningKey(s.jwtKey, string(hash)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := client.Get(server.URL + "/api/logs/stream?token=" + old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected.Body.Close()
+	if rejected.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("URL credential accepted: %d", rejected.StatusCode)
+	}
+	stream := open(old)
+	defer stream.Body.Close()
+	req, err := http.NewRequestWithContext(t.Context(), "POST", server.URL+"/api/auth/change-password", strings.NewReader(`{"old_password":"fixture-old","new_password":"fixture-new"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+old)
+	changed, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Body.Close()
+	if changed.StatusCode != 200 {
+		t.Fatalf("change returned %d", changed.StatusCode)
+	}
+	closed(stream)
+	reconnect := open(old)
+	reconnect.Body.Close()
+	if reconnect.StatusCode != 401 {
+		t.Fatalf("old stream reconnected: %d", reconnect.StatusCode)
+	}
+	current, _, err := m.pg.GetSetting(authPassKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := credentialSigningKey(s.jwtKey, current)
+	short, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: "lynol", ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Second))}).SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed(open(short))
+	external, err := signJWT(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream = open(external)
+	defer stream.Body.Close()
+	if err = m.pg.SetSetting(authPassKey, string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	closed(stream)
 }
 
 func TestAuthenticationBodyLimit(t *testing.T) {
@@ -110,7 +214,7 @@ func TestPasswordChangeAndResetRevokeSessions(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatal("revoked token accepted at exempt change-password route")
 	}
-	current := getToken(call(s.authLogin, "/api/auth/login", `{"username":"ARTEX","password":"new-test-password"}`, ""))
+	current := getToken(call(s.authLogin, "/api/auth/login", `{"username":"lynol","password":"new-test-password"}`, ""))
 	restarted := &Server{m: m, jwtKey: s.jwtKey}
 	if accepted(restarted, old) != 401 || accepted(restarted, current) != 204 {
 		t.Fatal("restart does not preserve revocation and current session")
@@ -126,7 +230,7 @@ func TestPasswordChangeAndResetRevokeSessions(t *testing.T) {
 	if accepted(s, current) != 401 {
 		t.Fatal("session remains valid after administrative reset")
 	}
-	reset := getToken(call(s.authLogin, "/api/auth/login", `{"username":"ARTEX","password":"reset-test-password"}`, ""))
+	reset := getToken(call(s.authLogin, "/api/auth/login", `{"username":"lynol","password":"reset-test-password"}`, ""))
 	if accepted(s, reset) != 204 {
 		t.Fatal("new login after reset rejected")
 	}

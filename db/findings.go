@@ -688,6 +688,7 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	f := &DBFinding{}
 	var aidsJSON string
+	var legacy bool
 	// A later reproduction invalidates the previous fix. Repeated successful
 	// checks keep the first confirmation after that reproduction.
 	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, ''),
@@ -699,14 +700,15 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		   AND r.finished_at IS NOT NULL
 		   AND r.id > COALESCE((SELECT max(p.id) FROM finding_retests p
 		       WHERE p.finding_id=f.id AND p.status='completed' AND p.verdict='reproduced'), 0)
-		 ORDER BY r.id LIMIT 1)
+		 ORDER BY r.id LIMIT 1),
+		(EXISTS (SELECT 1 `+legacyRetestEventsFrom+`) OR EXISTS (SELECT 1 `+legacyRetestSeedsFrom+`))
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.id = $1`, id).Scan(
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
 		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
-		&f.DispatchedAt, &f.DeveloperFixedAt, &f.BusinessLine, &f.Assignee, &f.BusinessLineID, &f.AssigneeID, &f.OrgAttribution, &f.Report, &f.RetestRequestedAt, &f.VerifiedFixedAt)
+		&f.DispatchedAt, &f.DeveloperFixedAt, &f.BusinessLine, &f.Assignee, &f.BusinessLineID, &f.AssigneeID, &f.OrgAttribution, &f.Report, &f.RetestRequestedAt, &f.VerifiedFixedAt, &legacy)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -714,6 +716,13 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
+	if legacy {
+		rounds, err := d.ListFindingRetests(id)
+		if err != nil {
+			return nil, err
+		}
+		f.RetestRequestedAt, f.VerifiedFixedAt = recoveredRetestMilestones(rounds, f.Status)
+	}
 	return f, nil
 }
 
@@ -761,6 +770,30 @@ func (d *DB) RecordFindingMilestoneBatch(ctx context.Context, ids []int64, miles
 		return nil, err
 	}
 	defer tx.Rollback()
+	parents, err := tx.QueryContext(ctx, `SELECT DISTINCT task_id FROM findings
+		WHERE id=ANY($1::bigint[]) AND task_id IS NOT NULL ORDER BY task_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var taskIDs []int64
+	for parents.Next() {
+		var taskID int64
+		if err := parents.Scan(&taskID); err != nil {
+			parents.Close()
+			return nil, err
+		}
+		taskIDs = append(taskIDs, taskID)
+	}
+	err = parents.Err()
+	parents.Close()
+	if err != nil {
+		return nil, err
+	}
+	for _, taskID := range taskIDs {
+		if err := LockTaskEvidenceTx(tx, taskID); err != nil {
+			return nil, err
+		}
+	}
 	// Read the cycle and eligibility in a new statement after acquiring the row
 	// locks, so a concurrent milestone or retest committed while waiting is seen.
 	if _, err := tx.ExecContext(ctx, `SELECT id FROM findings WHERE id=ANY($1::bigint[]) ORDER BY id FOR UPDATE`, ids); err != nil {

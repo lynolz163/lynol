@@ -40,6 +40,7 @@ import {
   type FindingMetricTrend,
   type FindingResponsibilityOptions,
   findingMetricDate,
+  findingMetricsComparison,
   findingMetricDuration,
   findingSeverityLabels,
   findingSLATotal,
@@ -488,12 +489,12 @@ function MetricsDashboard({
                   <div className="flex gap-4 text-xs">
                     <span
                       className={
-                        grade === "critical" && open > 0 ? "font-medium text-red-600" : "text-muted-foreground"
+                        grade === "critical" && open > 0 ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground"
                       }
                     >
                       待处置 {report.stock_known ? open : "—"}
                     </span>
-                    <span className={overdue > 0 ? "font-medium text-red-600" : "text-muted-foreground"}>
+                    <span className={overdue > 0 ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground"}>
                       逾期 {report.stock_known ? overdue : "—"}
                     </span>
                   </div>
@@ -737,7 +738,7 @@ export default function RemediationPage() {
   const [scopeOptions, setScopeOptions] = useState<FindingResponsibilityOptions>({ business_lines: [], assignees: [] });
   const [guideTopic, setGuideTopic] = useState<FindingGuideTopic | null>(null);
   const [granularity, setGranularity] = useState("week");
-  const [data, setData] = useState<{ current: FindingMetricsReport; previous?: FindingMetricsReport }>();
+  const [data, setData] = useState<ReturnType<typeof findingMetricsComparison>>();
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -799,11 +800,7 @@ export default function RemediationPage() {
       api.findingMetrics(priorFrom, priorTo, filter),
     ]).then(
       ([current, previous]) => {
-        if (active)
-          setData({
-            current,
-            previous: current.trend.length === days && previous.trend.length === days ? previous : undefined,
-          });
+        if (active) setData(findingMetricsComparison(current, previous, days));
       },
       (reason: Error) => {
         if (active) setError(reason.message);
@@ -910,15 +907,17 @@ export default function RemediationPage() {
             )}
           </div>
         </header>
-        <a href="/settings/org" className="ml-auto text-muted-foreground text-xs hover:underline">
-          部门与归属配置 ↗
-        </a>
-        <Tabs value={section} onValueChange={setSection}>
-          <TabsList>
-            <TabsTrigger value="metrics">治理仪表盘</TabsTrigger>
-            <TabsTrigger value="reports">周报 / 月报</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Tabs value={section} onValueChange={setSection}>
+            <TabsList>
+              <TabsTrigger value="metrics">治理仪表盘</TabsTrigger>
+              <TabsTrigger value="reports">周报 / 月报</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <a href="/settings/org" className="text-xs text-muted-foreground hover:text-primary hover:underline">
+            部门与归属配置 ↗
+          </a>
+        </div>
         <FindingMetricsGuide
           topic={guideTopic}
           onTopicChange={setGuideTopic}
@@ -930,9 +929,9 @@ export default function RemediationPage() {
         </div>
         {section === "metrics" && (
           <>
-            <div className="sticky top-0 z-20 flex items-center gap-2 overflow-x-auto rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur-sm">
+            <div className="sticky top-0 z-20 grid grid-cols-2 items-center gap-2 rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur-sm max-sm:[&>button]:w-full sm:flex sm:overflow-x-auto">
               <Select value={preset} onValueChange={changePreset}>
-                <SelectTrigger aria-label="日期范围" className="w-28 shrink-0">
+                <SelectTrigger aria-label="日期范围" className={`w-28 shrink-0 ${preset === "custom" ? "col-span-2" : ""}`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -949,22 +948,22 @@ export default function RemediationPage() {
                     type="date"
                     value={range.from}
                     max={range.to}
-                    className="w-36 shrink-0"
+                    className="w-full min-w-0 shrink-0 sm:w-36"
                     onChange={(event) => setRange({ ...range, from: event.target.value })}
                   />
-                  <span className="text-muted-foreground text-xs">至</span>
+                  <span className="hidden text-muted-foreground text-xs sm:inline">至</span>
                   <Input
                     aria-label="结束日期"
                     type="date"
                     value={range.to}
                     min={range.from}
                     max={findingMetricDate(new Date())}
-                    className="w-36 shrink-0"
+                    className="w-full min-w-0 shrink-0 sm:w-36"
                     onChange={(event) => setRange({ ...range, to: event.target.value })}
                   />
                 </>
               ) : (
-                <span className="shrink-0 whitespace-nowrap px-1 text-muted-foreground text-xs tabular-nums">
+                <span className="hidden shrink-0 whitespace-nowrap px-1 text-muted-foreground text-xs tabular-nums sm:inline">
                   {range.from} — {range.to}
                 </span>
               )}
@@ -1002,10 +1001,15 @@ export default function RemediationPage() {
                 正在读取每日汇总…
               </div>
             )}
+            {validRange && data && (data.currentMissing > 0 || data.previousMissing > 0) && (
+              <p className="text-muted-foreground text-sm">
+                日快照覆盖不完整，本期缺少 {data.currentMissing} 天，上期缺少 {data.previousMissing} 天，暂不显示环比。
+              </p>
+            )}
             {validRange &&
               !error &&
               report &&
-              (report.generated_at ? (
+              (report.generated_at || report.snapshot_ids?.length ? (
                 <MetricsDashboard
                   report={report}
                   directory={scopeOptions.directory}

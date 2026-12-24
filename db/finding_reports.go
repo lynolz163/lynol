@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 type FindingReportSchedule struct {
+	PendingPeriod time.Time            `json:"-"`
 	DepartmentIDs []int64              `json:"department_ids"`
 	ScopeMode     string               `json:"scope_mode"`
 	Kind          string               `json:"kind"`
@@ -63,18 +65,25 @@ func FindingReportScheduleDue(s FindingReportSchedule, now time.Time) bool {
 	if !s.Enabled || (s.ScopeMode != "departments" && s.ChannelID == nil) || (s.ScopeMode == "departments" && len(s.DepartmentIDs) == 0) {
 		return false
 	}
-	local := now.In(FindingMetricsLocation)
-	due := time.Date(local.Year(), local.Month(), local.Day(), s.Hour, s.Minute, 0, 0, FindingMetricsLocation)
-	if s.Kind == "monthly" {
-		due = time.Date(local.Year(), local.Month(), s.Monthday, s.Hour, s.Minute, 0, 0, FindingMetricsLocation)
-	} else {
-		due = due.AddDate(0, 0, -(int(due.Weekday())+6)%7+s.Weekday-1)
+	period := s.PendingPeriod
+	if period.IsZero() {
+		period = now
 	}
-	return !local.Before(due)
+	return !now.Before(s.Occurrence(period))
+}
+
+// Occurrence returns the scheduled time in the calendar week or month of period.
+func (s FindingReportSchedule) Occurrence(period time.Time) time.Time {
+	local := period.In(FindingMetricsLocation)
+	day := s.Monthday
+	if s.Kind == "weekly" {
+		day = local.Day() - (int(local.Weekday())+6)%7 + s.Weekday - 1
+	}
+	return time.Date(local.Year(), local.Month(), day, s.Hour, s.Minute, 0, 0, FindingMetricsLocation)
 }
 
 func (d *DB) FindingReportSchedules(ctx context.Context) ([]FindingReportSchedule, error) {
-	rows, err := d.QueryContext(ctx, `SELECT kind,enabled,weekday,monthday,hour,minute,channel_id,filter,to_jsonb(org_department_ids),org_scope_mode FROM finding_report_schedules ORDER BY kind DESC`)
+	rows, err := d.QueryContext(ctx, `SELECT kind,enabled,weekday,monthday,hour,minute,channel_id,filter,to_jsonb(org_department_ids),org_scope_mode,pending_period FROM finding_report_schedules ORDER BY kind DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +92,7 @@ func (d *DB) FindingReportSchedules(ctx context.Context) ([]FindingReportSchedul
 	for rows.Next() {
 		var s FindingReportSchedule
 		var raw, departments []byte
-		if err := rows.Scan(&s.Kind, &s.Enabled, &s.Weekday, &s.Monthday, &s.Hour, &s.Minute, &s.ChannelID, &raw, &departments, &s.ScopeMode); err != nil {
+		if err := rows.Scan(&s.Kind, &s.Enabled, &s.Weekday, &s.Monthday, &s.Hour, &s.Minute, &s.ChannelID, &raw, &departments, &s.ScopeMode, &s.PendingPeriod); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &s.Filter); err != nil {
@@ -99,9 +108,22 @@ func (d *DB) FindingReportSchedules(ctx context.Context) ([]FindingReportSchedul
 
 func (d *DB) SaveFindingReportSchedule(ctx context.Context, s FindingReportSchedule) error {
 	raw, _ := json.Marshal(s.Filter)
-	_, err := d.ExecContext(ctx, `UPDATE finding_report_schedules SET enabled=$2,weekday=$3,monthday=$4,hour=$5,minute=$6,channel_id=$7,filter=$8,org_department_ids=$9,org_scope_mode=$10,org_business_line_id=$11,org_owner_id=$12 WHERE kind=$1`,
+	_, err := d.ExecContext(ctx, `UPDATE finding_report_schedules SET enabled=$2,weekday=$3,monthday=$4,hour=$5,minute=$6,channel_id=$7,filter=$8,org_department_ids=$9,org_scope_mode=$10,org_business_line_id=NULLIF($11::bigint,0),org_owner_id=NULLIF($12::bigint,0),
+		pending_period=CASE WHEN (enabled,weekday,monthday,hour,minute,filter,org_department_ids,org_scope_mode)
+		  IS DISTINCT FROM ($2,$3,$4,$5,$6,$8,$9,$10) THEN now() ELSE pending_period END WHERE kind=$1`,
 		s.Kind, s.Enabled, s.Weekday, s.Monthday, s.Hour, s.Minute, s.ChannelID, raw, s.DepartmentIDs, s.ScopeMode, s.Filter.BusinessLineID, s.Filter.OwnerID)
 	return err
+}
+
+// AdvanceFindingReportSchedule records progress once every department has a
+// saved report. A changed plan or another worker can already own the next period.
+func (d *DB) AdvanceFindingReportSchedule(ctx context.Context, kind string, expected, next time.Time) (bool, error) {
+	result, err := d.ExecContext(ctx, `UPDATE finding_report_schedules SET pending_period=$3 WHERE kind=$1 AND enabled AND pending_period=$2`, kind, expected, next)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }
 
 func (d *DB) StoreFindingReport(ctx context.Context, kind string, now time.Time, filter FindingMetricsFilter) (int64, error) {
@@ -125,32 +147,47 @@ func (d *DB) StoreFindingReport(ctx context.Context, kind string, now time.Time,
 }
 
 const findingReportSelect = `SELECT r.id,r.kind,r.period_start::text,r.period_end::text,r.generated_at,r.filter,
-    COALESCE(n.state,CASE WHEN r.delivery_context->>'state'='unavailable' THEN 'unavailable' ELSE 'generated' END),COALESCE(n.last_error,r.delivery_context->>'message',''),n.id,
+    COALESCE(n.state,CASE WHEN r.delivery_context->>'state' IN ('unavailable','historical_recovery') THEN r.delivery_context->>'state' ELSE 'generated' END),COALESCE(n.last_error,r.delivery_context->>'message',''),n.id,
     r.attribution_version,r.attribution_basis,r.department_id,r.business_line_id,r.owner_id,to_jsonb(r.source_snapshot_ids),r.delivery_context`
 const findingReportJoin = ` FROM finding_reports r LEFT JOIN LATERAL(SELECT d.id,d.state,d.last_error FROM notification_deliveries d WHERE d.event_id=r.event_id ORDER BY CASE WHEN d.state='failed' THEN 0 WHEN d.state='sent' THEN 2 ELSE 1 END,d.id LIMIT 1)n ON true`
 
 func (d *DB) ListFindingReports(ctx context.Context) ([]SavedFindingReport, error) {
-	rows, err := d.QueryContext(ctx, findingReportSelect+findingReportJoin+` ORDER BY r.id DESC LIMIT 50`)
+	result, err := d.FindingReportPage(ctx, "", 1, 50)
+	return result.Items, err
+}
+
+type FindingReportPage struct {
+	Items []SavedFindingReport `json:"items"`
+	Total int                  `json:"total"`
+}
+
+func (d *DB) FindingReportPage(ctx context.Context, kind string, page, pageSize int) (FindingReportPage, error) {
+	result := FindingReportPage{Items: []SavedFindingReport{}}
+	const scope = ` WHERE ($1='' OR r.kind=$1)`
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM finding_reports r`+scope, kind).Scan(&result.Total); err != nil {
+		return result, err
+	}
+	page = min(page, max(1, (result.Total+pageSize-1)/pageSize))
+	rows, err := d.QueryContext(ctx, findingReportSelect+findingReportJoin+scope+` ORDER BY r.id DESC LIMIT $2 OFFSET $3`, kind, pageSize, (page-1)*pageSize)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	defer rows.Close()
-	out := []SavedFindingReport{}
 	for rows.Next() {
 		var r SavedFindingReport
 		var raw, snapshots []byte
 		if err := rows.Scan(&r.ID, &r.Kind, &r.From, &r.To, &r.GeneratedAt, &raw, &r.DeliveryState, &r.DeliveryError, &r.DeliveryID, &r.AttributionVersion, &r.AttributionBasis, &r.DepartmentID, &r.BusinessLineID, &r.OwnerID, &snapshots, &r.DeliveryContext); err != nil {
-			return nil, err
+			return result, err
 		}
 		if err := json.Unmarshal(raw, &r.Filter); err != nil {
-			return nil, err
+			return result, err
 		}
 		if err := json.Unmarshal(snapshots, &r.SourceSnapshotIDs); err != nil {
-			return nil, err
+			return result, err
 		}
-		out = append(out, r)
+		result.Items = append(result.Items, r)
 	}
-	return out, rows.Err()
+	return result, rows.Err()
 }
 
 func (d *DB) GetFindingReport(ctx context.Context, id int64) (*SavedFindingReport, error) {
@@ -188,8 +225,12 @@ func (d *DB) QueueFindingReport(ctx context.Context, id, channelID int64, conten
 	}
 	defer tx.Rollback()
 	var eventID *int64
-	if err := tx.QueryRowContext(ctx, `SELECT event_id FROM finding_reports WHERE id=$1 FOR UPDATE`, id).Scan(&eventID); err != nil {
+	var historical bool
+	if err := tx.QueryRowContext(ctx, `SELECT event_id,COALESCE(filter->>'report_source'='historical_recovery',false) FROM finding_reports WHERE id=$1 FOR UPDATE`, id).Scan(&eventID, &historical); err != nil {
 		return err
+	}
+	if historical {
+		return fmt.Errorf("历史补录报告仅供查阅")
 	}
 	if eventID != nil {
 		return nil

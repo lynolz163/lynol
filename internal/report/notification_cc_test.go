@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
@@ -114,7 +114,7 @@ func TestOrganizationReportCCScopeAndQueueUseSavedFilter(t *testing.T) {
 	if err = json.Unmarshal([]byte(jsonValue(map[string]any{"id": reportID + 999, "title": "isolated CC report", "department_id": otherDepartment, "business_line_id": 0})), &content); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.QueueReport(ctx, reportID, content); err != nil {
+	if _, err = s.QueueReport(ctx, reportID, content); err != nil {
 		t.Fatal(err)
 	}
 	var queuedDepartment, queuedLine, queuedReport int64

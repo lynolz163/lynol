@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 var ownerDispatchRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)

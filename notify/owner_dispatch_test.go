@@ -17,10 +17,10 @@ func TestOwnerDispatchEmailContainsEverySelectedFinding(t *testing.T) {
 	items := []Item{}
 	for _, it := range content.Items {
 		items = append(items, Item{FindingID: it.FindingID, Name: it.Name, Severity: it.Severity, Summary: it.Summary,
-			DetailURL: "https://artex.example.invalid/function/findings/detail?id=" + itoa(int(it.FindingID))})
+			DetailURL: "https://lynol.example.invalid/function/findings/detail?id=" + itoa(int(it.FindingID))})
 	}
-	raw, err := buildEmailMessage("artex@example.invalid", []string{content.RecipientEmail}, nil,
-		Message{OwnerDispatch: content, Items: items, Batch: true, HomeURL: "https://artex.example.invalid"})
+	raw, err := buildEmailMessage("lynol@example.invalid", []string{content.RecipientEmail}, nil,
+		Message{OwnerDispatch: content, Items: items, Batch: true, HomeURL: "https://lynol.example.invalid"})
 	if err != nil {
 		t.Fatal(err)
 	}

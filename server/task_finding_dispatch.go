@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
+
+const findingMilestoneArchiveMessage = "任务正在归档或已经归档，请还原后再记录漏洞处置时间"
 
 func (s *Server) taskFindingDispatch(w http.ResponseWriter, r *http.Request) {
 	s.taskFindingMilestone(w, r, "dispatched")
@@ -56,6 +58,8 @@ func (s *Server) taskFindingMilestone(w http.ResponseWriter, r *http.Request, mi
 		result, err = pg.DispatchTaskFindings(ctx, id, body.RecordedAt)
 	}
 	switch {
+	case errors.Is(err, db.ErrTaskArchiveState):
+		writeErr(w, http.StatusConflict, findingMilestoneArchiveMessage)
 	case errors.Is(err, db.ErrTaskNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, db.ErrTaskNotCompleted), errors.Is(err, db.ErrTaskDeveloperFixedNotCompleted):

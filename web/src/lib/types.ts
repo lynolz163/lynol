@@ -1,4 +1,4 @@
-// ARTEX domain model — types used across the UI.
+// lynol domain model — types used across the UI.
 // Derived from the functional spec (section 7: 关键数据形状).
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
@@ -806,13 +806,14 @@ export interface FindingRetest {
   id: number;
   finding_id: number;
   conversation_id: number | null;
-  status: "pending" | "running" | "completed" | "failed" | "stopped";
+  status: "pending" | "running" | "completed" | "failed" | "stopped" | "historical";
   verdict: "" | "reproduced" | "fixed" | "inconclusive";
   notes: string;
   summary: string;
   evidence: string;
   error: string;
-  created_at: string;
+  created_at: string | null;
+  recovery_source?: "journal" | "conversation" | "journal_conversation";
   started_at: string | null;
   finished_at: string | null;
 }
@@ -1654,7 +1655,7 @@ export interface UpdateCheck {
   os: string;
   arch: string;
   repo: string;
-  /** 是否存在可回滚的上一版本（artex.old）。 */
+  /** 是否存在可回滚的上一版本（lynol.old）。 */
   has_backup: boolean;
   /** 本次启动时自更新自举的结论（换装失败 / 已回滚等），无事发生时为空。 */
   boot_notice?: string;

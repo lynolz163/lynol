@@ -148,7 +148,7 @@ func TestEventLifecycleRetestDeleteAndArchiveKeepSnapshots(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = tx.ExecContext(ctx, `SELECT set_config('artex.finding_archiving','true',true)`); e == nil {
+	if _, e = tx.ExecContext(ctx, `SELECT set_config('lynol.finding_archiving','true',true)`); e == nil {
 		_, e = tx.ExecContext(ctx, `DELETE FROM public.findings WHERE id=$1`, archived.finding)
 	}
 	if e != nil {

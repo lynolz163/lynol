@@ -77,7 +77,7 @@ func TestFindingManualContactHistoryIsolationAndClear(t *testing.T) {
 		if err = rows.Scan(&actor, &at, &raw); err != nil {
 			t.Fatal(err)
 		}
-		if index >= len(wants) || actor != "ARTEX 管理员" {
+		if index >= len(wants) || actor != "lynol 管理员" {
 			t.Fatalf("unexpected audit row %d %s", index, actor)
 		}
 		var metadata map[string]string

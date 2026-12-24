@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
@@ -273,7 +273,7 @@ func TestNotificationRejectedCCKeepsPrimarySentAndRecordsRecipients(t *testing.T
 	t.Setenv(notify.AllowLocalTargetsEnv, "1")
 	bad := "inactive-mailbox@example.invalid"
 	host, port, messages := notificationSMTPReceiver(t, 1, bad)
-	cfg := map[string]any{"host": host, "port": port, "from": "artex@example.invalid", "to": []any{f.head.Email}, "cc": []any{bad, f.next.Email}}
+	cfg := map[string]any{"host": host, "port": port, "from": "lynol@example.invalid", "to": []any{f.head.Email}, "cc": []any{bad, f.next.Email}}
 	raw, _ := json.Marshal(cfg)
 	enabled := true
 	f.channel.Config = raw

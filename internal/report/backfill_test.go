@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
 	"github.com/google/uuid"
 )
 

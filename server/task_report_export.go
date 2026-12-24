@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/db"
-	reporttemplate "github.com/Autumn-27/artex/report/templates"
+	"github.com/lynolz163/lynol/db"
+	reporttemplate "github.com/lynolz163/lynol/report/templates"
 )
 
 // exportTaskReport downloads a report without changing task, finding or delivery

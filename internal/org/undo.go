@@ -93,7 +93,7 @@ func (s *Store) Undo(ctx context.Context, original, key string) (ChangeResult, e
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return ChangeResult{}, err
 	}
-	if err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at,undo_of) VALUES($1,$2,'undo','admin','ARTEX','ARTEX 管理员','running',$3,$4) RETURNING id`, key, digest, at, original).Scan(&op); err != nil {
+	if err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at,undo_of) VALUES($1,$2,'undo','admin','lynol','lynol 管理员','running',$3,$4) RETURNING id`, key, digest, at, original).Scan(&op); err != nil {
 		return ChangeResult{}, err
 	}
 	result := ChangeResult{OperationID: op, EntityID: id, EffectiveAt: at}
@@ -128,7 +128,15 @@ func (s *Store) Undo(ctx context.Context, original, key string) (ChangeResult, e
 			_, err = tx.ExecContext(ctx, "UPDATE org.business_line SET name=$2,code=$3,channel_ids=$4,active=$5,revision=revision+1 WHERE id=$1", id, v.Name, v.Code, nonNil(v.ChannelIDs), v.Active)
 		case "person":
 			var v Person
-			json.Unmarshal(oldJSON, &v)
+			if err = json.Unmarshal(oldJSON, &v); err != nil {
+				return result, err
+			}
+			if err = validatePersonMembership(ctx, tx, v); err != nil {
+				if _, invalid := err.(*APIError); invalid {
+					return result, conflict("原部门或研发组已不可用，请通过编辑选择可用的部门和研发组")
+				}
+				return result, err
+			}
 			_, err = tx.ExecContext(ctx, "UPDATE org.app_user SET name=$2,email=$3,department_id=$4,dev_group_id=$5,active=$6,revision=revision+1 WHERE id=$1", id, v.Name, v.Email, v.DepartmentID, v.DevGroupID, v.Active)
 		case "dev_group":
 			var v Group
@@ -161,7 +169,7 @@ func (s *Store) Undo(ctx context.Context, original, key string) (ChangeResult, e
 			if h.cohorts {
 				columns += ",finding_from,finding_to"
 			}
-			q := fmt.Sprintf("INSERT INTO org.%s(%s,%s,valid_from,operation_id,created_by) SELECT %s,%s,$3::timestamptz,$4::uuid,'ARTEX 管理员' FROM org.%s WHERE %s=$1 AND valid_to=$2 AND voided_at IS NULL", h.table, h.key, columns, h.key, columns, h.table, h.key)
+			q := fmt.Sprintf("INSERT INTO org.%s(%s,%s,valid_from,operation_id,created_by) SELECT %s,%s,$3::timestamptz,$4::uuid,'lynol 管理员' FROM org.%s WHERE %s=$1 AND valid_to=$2 AND voided_at IS NULL", h.table, h.key, columns, h.key, columns, h.table, h.key)
 			if _, err = tx.ExecContext(ctx, q, id, originalAt, at, op); err != nil {
 				return result, err
 			}

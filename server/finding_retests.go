@@ -12,9 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/lynolz163/lynol/agent"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/intercept"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -117,7 +117,11 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	retest, conv, created, err := pg.CreateFindingRetest(r.Context(), id, req.Notes)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, db.ErrTaskArchiveState) {
+		writeErr(w, 409, "任务正在归档或已经归档，请还原后再发起复测")
+		return
+	}
+	if errors.Is(err, db.ErrFindingNotFound) || errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, 404, "finding not found")
 		return
 	}

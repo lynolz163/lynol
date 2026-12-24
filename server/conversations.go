@@ -13,10 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/sidequestion"
+	"github.com/lynolz163/lynol/agent"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/intercept"
+	"github.com/lynolz163/lynol/sidequestion"
 )
 
 const (

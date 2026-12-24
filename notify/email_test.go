@@ -32,6 +32,7 @@ type fakeSMTP struct {
 	mailReply string
 	// advertiseAuth 为 true 时在 EHLO 里声明支持 AUTH PLAIN。
 	advertiseAuth bool
+	authReply     string
 
 	mu       sync.Mutex
 	data     string
@@ -44,7 +45,7 @@ func newFakeSMTP(t *testing.T) *fakeSMTP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeSMTP{ln: ln, rcptReply: "250 OK", mailReply: "250 OK"}
+	f := &fakeSMTP{ln: ln, rcptReply: "250 OK", mailReply: "250 OK", authReply: "235 2.7.0 Authentication successful"}
 	go f.serve()
 	t.Cleanup(func() { ln.Close() })
 	return f
@@ -109,7 +110,7 @@ func (f *fakeSMTP) serve() {
 			w("250 8BITMIME")
 		case strings.HasPrefix(line, "AUTH"):
 			// 简化处理：PLAIN 的初始应答可能跨多行，直接接受。
-			w("235 2.7.0 Authentication successful")
+			w(f.authReply)
 		case strings.HasPrefix(line, "MAIL FROM"):
 			w(f.mailReply)
 		case strings.HasPrefix(line, "RCPT TO"):
@@ -156,7 +157,7 @@ func emailCfg(t *testing.T, f *fakeSMTP, extra map[string]any) map[string]any {
 	cfg := map[string]any{
 		"host": host,
 		"port": float64(port),
-		"from": "artex@example.com",
+		"from": "lynol@example.com",
 		"to":   []any{"a@example.com", "b@example.com"},
 	}
 	for k, v := range extra {
@@ -168,13 +169,13 @@ func emailCfg(t *testing.T, f *fakeSMTP, extra map[string]any) map[string]any {
 func TestEmailSendDeliversFullMessage(t *testing.T) {
 	f := newFakeSMTP(t)
 	f.advertiseAuth = true
-	cfg := emailCfg(t, f, map[string]any{"username": "artex", "password": "pw"})
+	cfg := emailCfg(t, f, map[string]any{"username": "lynol", "password": "pw"})
 
 	if _, err := (emailChannel{}).Send(context.Background(), cfg, singleMsg()); err != nil {
 		t.Fatalf("投递失败: %v", err)
 	}
 	// 信封阶段必须走到：发件人、两个收件人、DATA。
-	for _, want := range []string{"MAIL FROM:<artex@example.com>", "RCPT TO:<a@example.com>", "RCPT TO:<b@example.com>", "DATA", "AUTH", "QUIT"} {
+	for _, want := range []string{"MAIL FROM:<lynol@example.com>", "RCPT TO:<a@example.com>", "RCPT TO:<b@example.com>", "DATA", "AUTH", "QUIT"} {
 		if !f.sawCommand(want) {
 			t.Errorf("SMTP 会话里缺少 %q，实际命令：%v", want, f.commands)
 		}
@@ -193,6 +194,26 @@ func TestEmailSendDeliversFullMessage(t *testing.T) {
 	// 多个收件人都要出现在 To 头里。
 	if !strings.Contains(body, "a@example.com, b@example.com") {
 		t.Errorf("To 头未包含全部收件人:\n%s", body)
+	}
+}
+
+func TestEmailAuthReplyRetryability(t *testing.T) {
+	for _, tc := range []struct {
+		reply     string
+		permanent bool
+	}{
+		{"454 4.7.0 Authentication service unavailable", false},
+		{"535 5.7.8 Authentication credentials invalid", true},
+	} {
+		t.Run(tc.reply[:3], func(t *testing.T) {
+			f := newFakeSMTP(t)
+			f.advertiseAuth = true
+			f.authReply = tc.reply
+			_, err := (emailChannel{}).Send(t.Context(), emailCfg(t, f, map[string]any{"username": "tester", "password": "test"}), singleMsg())
+			if err == nil || IsPermanent(err) != tc.permanent || f.sawCommand("MAIL FROM") {
+				t.Fatalf("unexpected SMTP authentication outcome: %v", err)
+			}
+		})
 	}
 }
 
@@ -255,7 +276,7 @@ func TestEmailSendRefusesPlaintextCredentials(t *testing.T) {
 		"port":     float64(port),
 		"from":     "a@example.com",
 		"to":       []any{"b@example.com"},
-		"username": "artex",
+		"username": "lynol",
 		"password": "pw",
 	}
 	_, err := (emailChannel{}).Send(context.Background(), cfg, singleMsg())

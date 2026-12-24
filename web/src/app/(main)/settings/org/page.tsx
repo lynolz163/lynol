@@ -40,6 +40,7 @@ import {
   type OrgImpact,
   type OrgScope,
   orgAPI,
+  ruleStatusLabel,
 } from "@/lib/org";
 import { refreshOrganizationStatistics } from "@/lib/org-statistics";
 import { radixOverlayWasOpenAtPointerDown } from "@/lib/utils";
@@ -1507,6 +1508,44 @@ export default function OrgPage() {
                           <span className="text-muted-foreground text-xs">{role.open} 个待处置</span>
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {c.impact.migrated_rules.length > 0 && (
+                    <div className="space-y-2 rounded-lg border p-3 text-sm">
+                      <p>随业务线迁移的归属规则（{c.impact.migrated_rules.length} 条）</p>
+                      <ul className="max-h-24 overflow-y-auto text-muted-foreground text-xs">
+                        {c.impact.migrated_rules.map((rule) => (
+                          <li key={rule.id}>
+                            #{rule.id} · {rule.match_value} · {ruleStatusLabel(rule)}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-muted-foreground text-xs">每条规则的目标将更新为接收部门，并保留原版本。</p>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={!!c.command.disable_migrated_rules}
+                          onChange={(event) =>
+                            setConfirmation({
+                              ...c,
+                              command: { ...c.command, disable_migrated_rules: event.target.checked },
+                            })
+                          }
+                        />
+                        同时停用随迁规则
+                      </label>
+                    </div>
+                  )}
+                  {c.impact.unavailable_rules.length > 0 && (
+                    <div className="space-y-2 rounded-lg border p-3 text-sm">
+                      <p>{kindNames[c.command.kind as EditKind]}停用后，下列规则将停止匹配</p>
+                      <ul className="max-h-24 overflow-y-auto text-muted-foreground text-xs">
+                        {c.impact.unavailable_rules.map((rule) => (
+                          <li key={rule.id}>
+                            #{rule.id} · {rule.match_value}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                   {changeOwner ? (

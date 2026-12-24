@@ -10,8 +10,8 @@ import (
 
 func taskDispatchDB(t *testing.T) *DB {
 	t.Helper()
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("task dispatch integration tests require explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("task dispatch integration tests require explicit LYNOL_PG_DSN")
 	}
 	d, err := Open(testDSN(t))
 	if err != nil {

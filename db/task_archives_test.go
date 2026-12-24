@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +100,7 @@ func TestWriteArchiveRowsProducesJSONSequence(t *testing.T) {
 }
 
 func TestTaskArchiveFormatCompatibility(t *testing.T) {
-	for _, version := range []int{TaskArchiveLegacyFormatVersion, TaskArchiveFormatVersion} {
+	for _, version := range []int{1, 2, 3, TaskArchiveFormatVersion} {
 		if !IsTaskArchiveFormatSupported(version) {
 			t.Fatalf("archive format %d should be supported", version)
 		}
@@ -205,6 +206,35 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Persist two completed governance records locally; no worker is started.
+	for _, verdict := range []string{"reproduced", "fixed"} {
+		retest, conv, _, err := d.CreateFindingRetest(t.Context(), findingID, verdict+" notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.DeleteConversation(conv.ID)
+		if _, err := d.StartFindingRetest(t.Context(), retest.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.RecordFindingRetestResult(t.Context(), conv.ID, verdict, verdict+" summary", verdict+" evidence"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.FinishFindingRetest(retest.ID, "completed", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beforeRetests, err := d.ListFindingRetests(findingID)
+	if err != nil || len(beforeRetests) != 2 {
+		t.Fatal(beforeRetests, err)
+	}
+	beforeFinding, err := d.GetFinding(findingID)
+	if err != nil || beforeFinding.VerifiedFixedAt == nil || beforeFinding.RetestRequestedAt == nil {
+		t.Fatal(beforeFinding, err)
+	}
+	var beforeRows string
+	if err := d.QueryRow(`SELECT jsonb_agg(to_jsonb(r) ORDER BY id)::text FROM finding_retests r WHERE finding_id=$1`, findingID).Scan(&beforeRows); err != nil {
+		t.Fatal(err)
+	}
 	archive, err := d.QueueTaskArchive(task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -308,6 +338,22 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	}
 	if nodes < 2 || assets != 1 || usage != 1 {
 		t.Fatalf("restore incomplete nodes=%d assets=%d usage=%d", nodes, assets, usage)
+	}
+	afterRetests, err := d.ListFindingRetests(findingID)
+	if err != nil || !reflect.DeepEqual(afterRetests, beforeRetests) {
+		t.Fatalf("restored retest history: %+v %v", afterRetests, err)
+	}
+	afterFinding, err := d.GetFinding(findingID)
+	if err != nil || afterFinding.VerifiedFixedAt == nil || !afterFinding.VerifiedFixedAt.Equal(*beforeFinding.VerifiedFixedAt) ||
+		afterFinding.RetestRequestedAt == nil || !afterFinding.RetestRequestedAt.Equal(*beforeFinding.RetestRequestedAt) {
+		t.Fatal("restored lifecycle times", afterFinding, err)
+	}
+	var afterRows string
+	var historyRows int
+	if err := d.QueryRow(`SELECT jsonb_agg(to_jsonb(r) ORDER BY id)::text,
+		(SELECT count(*) FROM finding_history WHERE finding_id=$1 AND kind IN ('retest_requested','retest_started','retest_completed'))
+		FROM finding_retests r WHERE finding_id=$1`, findingID).Scan(&afterRows, &historyRows); err != nil || afterRows != beforeRows || historyRows != 6 {
+		t.Fatal("restored retest data or journal mismatch", historyRows, err)
 	}
 	restoredContact, err := d.GetFindingManualContact(t.Context(), findingID)
 	if err != nil || restoredContact.Name != contact.Name || restoredContact.Email != contact.Email || restoredContact.UpdatedAt == nil || !restoredContact.UpdatedAt.Equal(*contact.UpdatedAt) {
@@ -429,6 +475,78 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 	}
 	if recovered == nil || recovered.State != ArchiveFailed || recovered.Phase != "interrupted" || recovered.Error == "" {
 		t.Fatalf("recovered archive=%+v, want explicit-retry failure", recovered)
+	}
+}
+
+func TestTaskArchiveRetestStateAndDeletedConversation(t *testing.T) {
+	d := taskDispatchDB(t)
+	task := taskDispatchTask(t, d)
+	finding := taskDispatchFinding(t, d, task.ID, FindingPending, time.Now().Add(-time.Hour))
+	if err := d.SetPaused(task.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureLLMRecordsTable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnsureLLMUsageTable(); err != nil {
+		t.Fatal(err)
+	}
+	retest, conv, _, err := d.CreateFindingRetest(t.Context(), finding, "待归档的备注")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteConversation(conv.ID)
+	archive, err := d.QueueTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Exec(`DELETE FROM task_archives WHERE id=$1`, archive.ID) })
+	if _, err := d.ClaimTaskArchiveJob(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SnapshotTaskArchive(task.ID); err == nil || !strings.Contains(err.Error(), "未结束") {
+		t.Fatal("archived a pending retest", err)
+	}
+	if err := d.FinishFindingRetest(retest.ID, "stopped", "手动结束"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := d.SnapshotTaskArchive(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteTaskArchive(archive.ID, snapshot, "fixture", "fixture", 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteConversation(conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.QueueTaskArchiveRestore(archive.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ClaimTaskArchiveJob(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	terminalRows := snapshot.Tables["finding_retests"]
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(terminalRows, &rows); err != nil {
+		t.Fatal(err)
+	}
+	rows[0]["status"] = json.RawMessage(`"running"`)
+	snapshot.Tables["finding_retests"], err = json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RestoreTaskArchive(archive.ID, snapshot, 0); !errors.Is(err, ErrTaskArchiveFormatMismatch) {
+		t.Fatal("restored an active retest from package", err)
+	}
+	snapshot.Tables["finding_retests"] = terminalRows
+	warnings, err := d.RestoreTaskArchive(archive.ID, snapshot, 0)
+	if err != nil || !strings.Contains(strings.Join(warnings, " "), "原会话已删除") {
+		t.Fatal(warnings, err)
+	}
+	items, err := d.ListFindingRetests(finding)
+	if err != nil || len(items) != 1 || items[0].ID != retest.ID || items[0].Status != "stopped" || items[0].Notes != retest.Notes || items[0].ConversationID != nil {
+		t.Fatal("restored stopped record", items, err)
 	}
 }
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/Autumn-27/artex/internal/org"
+	"github.com/lynolz163/lynol/internal/org"
 )
 
 func (s *Server) startOrganizationWorker() {

@@ -135,7 +135,7 @@ func (c emailChannel) SendWithResults(ctx context.Context, cfg map[string]any, m
 			if strings.Contains(err.Error(), "unencrypted connection") {
 				return result, Permanent(fmt.Errorf("拒发凭据：连接未加密。请启用 TLS，或改用 465 端口(隐式 TLS)，或把「启用 TLS」勾上 (%w)", err))
 			}
-			return result, Permanent(fmt.Errorf("SMTP 认证失败: %w", err))
+			return result, smtpStageError("SMTP 认证失败", err)
 		}
 	}
 	if err := client.Mail(from); err != nil {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/notify"
 )
 
 type NotificationSender func(context.Context, string, map[string]any, notify.Message) error
@@ -182,7 +182,7 @@ func (s *Store) testNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	msg := notify.Message{Items: []notify.Item{{Name: "测试消息 · 通知草稿连通性验证", Severity: "low", VulnClass: "连通性测试", Summary: "这是 ARTEX 通知渠道测试。测试不会保存当前草稿。"}}}
+	msg := notify.Message{Items: []notify.Item{{Name: "测试消息 · 通知草稿连通性验证", Severity: "low", VulnClass: "连通性测试", Summary: "这是 lynol 通知渠道测试。测试不会保存当前草稿。"}}}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	start := time.Now()

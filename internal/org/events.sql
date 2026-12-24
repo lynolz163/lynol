@@ -75,7 +75,7 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION org.capture_global_sla() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF NEW.key='finding_sla_days' THEN PERFORM org.record_global_sla(NEW.value::jsonb,'ARTEX 管理员'); END IF;
+ IF NEW.key='finding_sla_days' THEN PERFORM org.record_global_sla(NEW.value::jsonb,'lynol 管理员'); END IF;
  RETURN NEW;
 END $$;
 DO $$ BEGIN

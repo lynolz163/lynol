@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
@@ -18,9 +18,9 @@ import (
 // starts Notifier.Run or a channel sender, and does not clear shared tables.
 func notifierOrgFixture(t *testing.T) (*Notifier, *org.Store, context.Context, *db.NotificationChannel, org.Department, org.Person, org.Person) {
 	t.Helper()
-	dsn := os.Getenv("ARTEX_PG_DSN")
+	dsn := os.Getenv("LYNOL_PG_DSN")
 	if dsn == "" {
-		t.Skip("ARTEX_PG_DSN is required for isolated organization notification tests")
+		t.Skip("LYNOL_PG_DSN is required for isolated organization notification tests")
 	}
 	pg, e := db.Open(dsn)
 	if e != nil {

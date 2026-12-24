@@ -91,7 +91,7 @@ function OverdueTable({
                 </div>
               </TableCell>
               <TableCell className="text-right tabular-nums">{Number(item.age_days.toFixed(1))} 天</TableCell>
-              <TableCell className="text-right text-red-600 tabular-nums">
+              <TableCell className="text-right text-red-600 tabular-nums dark:text-red-400">
                 +{Number(item.overdue_days.toFixed(1))} 天
               </TableCell>
             </TableRow>

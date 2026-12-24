@@ -21,9 +21,9 @@ var orgTestSchema struct {
 
 func testOrgStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("ARTEX_ORG_TEST_DSN")
+	dsn := os.Getenv("LYNOL_ORG_TEST_DSN")
 	if dsn == "" {
-		t.Skip("ARTEX_ORG_TEST_DSN is not set; no implicit production database")
+		t.Skip("LYNOL_ORG_TEST_DSN is not set; no implicit production database")
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -433,5 +433,91 @@ func TestUndoOwnerEditRejectsDisabledPriorOwner(t *testing.T) {
 	current := testLine(t, s, ctx, line.ID)
 	if current.PrimaryID == nil || *current.PrimaryID != replacement.EntityID {
 		t.Fatal("rejected undo changed current owner")
+	}
+}
+
+func TestMigrationVersionsRulesAndPreviewsAffectedTargets(t *testing.T) {
+	s, ctx := testOrgStore(t)
+	from := testDepartment(t, s, ctx)
+	to := testDepartment(t, s, ctx)
+	line := testChange(t, s, ctx, "business_line", 0, 0, BusinessLine{Name: "迁移规则", Code: uuid.NewString(), DepartmentID: from.EntityID, Active: true})
+	domain := uuid.NewString() + ".line.example.invalid"
+	rule := testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: "*." + domain, DepartmentID: from.EntityID, BusinessLineID: &line.EntityID, Active: true, Priority: 12})
+	inactive := testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: "disabled." + domain, DepartmentID: from.EntityID, BusinessLineID: &line.EntityID})
+	direct := testSavedRule(t, s, ctx, Rule{MatchType: "domain", MatchValue: "direct." + domain, DepartmentID: from.EntityID, Active: true})
+	move := Command{Kind: "business_line", Action: "migrate", ID: line.EntityID, Revision: 1, ReceiverID: &to.EntityID, ConfirmImpact: true, IdempotencyKey: uuid.NewString()}
+	impact, err := s.Impact(ctx, move)
+	if err != nil || len(impact.MigratedRules) != 2 || impact.MigratedRules[0].ID != rule.ID || impact.MigratedRules[1].ID != inactive.ID || len(impact.UnavailableRules) != 0 {
+		t.Fatalf("line preview: %+v, %v", impact, err)
+	}
+	// Department retirement migrates the same lines and also makes its department-only rules unavailable.
+	closeDepartment := Command{Kind: "department", Action: "disable", ID: from.EntityID, Revision: 1, ReceiverID: &to.EntityID, ConfirmImpact: true, IdempotencyKey: uuid.NewString()}
+	impact, err = s.Impact(ctx, closeDepartment)
+	if err != nil || len(impact.MigratedRules) != 2 || len(impact.UnavailableRules) != 1 || impact.UnavailableRules[0].ID != direct.ID {
+		t.Fatalf("department preview: %+v, %v", impact, err)
+	}
+	changed, err := s.Change(ctx, move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := loadRulesForLine(ctx, s.DB, &line.EntityID)
+	if err != nil || len(current) != 2 {
+		t.Fatalf("current rules: %+v, %v", current, err)
+	}
+	for i, original := range []Rule{rule, inactive} {
+		next := current[i]
+		if next.Revision != original.Revision+1 || next.DepartmentID != to.EntityID || next.TargetUnavailable || next.Active != original.Active || next.Priority != original.Priority || next.MatchValue != original.MatchValue {
+			t.Fatalf("unexpected migration: %+v -> %+v", original, next)
+		}
+		var continuity bool
+		if err = s.DB.QueryRowContext(ctx, `SELECT old.department_id=$3 AND old.valid_to=new.valid_from AND new.valid_from=$4 AND new.operation_id=$5
+ FROM org.attribution_rule_revision old JOIN org.attribution_rule_revision new ON new.rule_id=old.rule_id WHERE old.id=$1 AND new.id=$2`, original.RevisionID, next.RevisionID, from.EntityID, changed.EffectiveAt, changed.OperationID).Scan(&continuity); err != nil || !continuity {
+			t.Fatalf("old rule target and effective time: %t, %v", continuity, err)
+		}
+	}
+	asset := testRuleAsset(t, s, ctx, "new."+domain, "")
+	testSyncRuleAsset(t, s, ctx, asset)
+	if got, source, _ := testCurrentRuleOwner(t, s, ctx, asset); got != to.EntityID || source != "rule" {
+		t.Fatalf("new asset assigned to %d via %q", got, source)
+	}
+	closeDepartment.ID, closeDepartment.ReceiverID = to.EntityID, &from.EntityID
+	closeDepartment.DisableMigratedRules = true
+	if _, err = s.Change(ctx, closeDepartment); err != nil {
+		t.Fatal(err)
+	}
+	current, err = loadRulesForLine(ctx, s.DB, &line.EntityID)
+	if err != nil || len(current) != 2 || current[0].Active || !current[0].DisabledOnMigration || current[1].Active || current[1].DisabledOnMigration || current[0].DepartmentID != from.EntityID || current[0].Revision != rule.Revision+2 {
+		t.Fatalf("retirement with explicit disable: %+v, %v", current, err)
+	}
+}
+
+func TestUndoPersonEditRequiresActiveMembership(t *testing.T) {
+	for _, kind := range []string{"dev_group", "department"} {
+		t.Run(kind, func(t *testing.T) {
+			s, ctx := testOrgStore(t)
+			dep := testDepartment(t, s, ctx)
+			group := testChange(t, s, ctx, "dev_group", 0, 0, Group{Name: "旧组", DepartmentID: dep.EntityID})
+			p := Person{Name: "旧成员", Email: uuid.NewString() + "@example.invalid", DepartmentID: &dep.EntityID, DevGroupID: &group.EntityID}
+			created := testChange(t, s, ctx, "person", 0, 0, p)
+			p.Active, p.DepartmentID, p.DevGroupID = true, nil, nil
+			edit := testChange(t, s, ctx, "person", created.EntityID, 1, p)
+			target := group.EntityID
+			if kind == "department" {
+				target = dep.EntityID
+			}
+			if _, err := s.Change(ctx, Command{Kind: kind, Action: "disable", ID: target, Revision: 1, Scope: "all_open", ConfirmImpact: true, IdempotencyKey: uuid.NewString()}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.Undo(ctx, edit.OperationID, uuid.NewString())
+			if api, ok := err.(*APIError); !ok || api.Status != 409 {
+				t.Fatalf("expected undo conflict, got %v", err)
+			}
+			var intact bool
+			err = s.DB.QueryRowContext(ctx, `SELECT p.department_id IS NULL AND p.dev_group_id IS NULL AND h.department_id IS NULL AND h.dev_group_id IS NULL AND h.operation_id=$2 AND o.state='succeeded'
+ FROM org.app_user p JOIN org.app_user_state_history h ON h.user_id=p.id AND h.valid_to IS NULL AND h.voided_at IS NULL JOIN org.change_operation o ON o.id=h.operation_id WHERE p.id=$1`, created.EntityID, edit.OperationID).Scan(&intact)
+			if err != nil || !intact {
+				t.Fatalf("rejected undo changed personnel or membership history: %v", err)
+			}
+		})
 	}
 }

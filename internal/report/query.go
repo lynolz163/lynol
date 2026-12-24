@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 type label struct {
@@ -42,11 +43,15 @@ func (l labels) name(kind string, id *int64) string {
 	return l[kind][*id].Name
 }
 func (s *Store) Metrics(ctx context.Context, from, to string, f db.FindingMetricsFilter) (db.FindingMetricsReport, error) {
+	return s.snapshotMetrics(ctx, from, to, f, false)
+}
+
+func (s *Store) snapshotMetrics(ctx context.Context, from, to string, f db.FindingMetricsFilter, sealedOnly bool) (db.FindingMetricsReport, error) {
 	if err := ValidateFilter(f); err != nil {
 		return db.FindingMetricsReport{}, err
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT s.id,s.day::text,s.generated_at,s.history_since,s.stock_known,s.quality_known,s.sla_days
- FROM report.daily_snapshot_head h JOIN report.daily_snapshot s ON s.id=h.snapshot_id WHERE h.day BETWEEN $1::date AND $2::date ORDER BY h.day`, from, to)
+ FROM report.daily_snapshot_head h JOIN report.daily_snapshot s ON s.id=h.snapshot_id WHERE h.day BETWEEN $1::date AND $2::date AND (NOT $3 OR h.sealed_at IS NOT NULL) ORDER BY h.day`, from, to, sealedOnly)
 	if err != nil {
 		return db.FindingMetricsReport{}, err
 	}
@@ -114,7 +119,13 @@ func (s *Store) Metrics(ctx context.Context, from, to string, f db.FindingMetric
 	if err != nil {
 		return db.FindingMetricsReport{}, err
 	}
-	return summarize(from, to, days, f, names), nil
+	metrics := summarize(from, to, days, f, names)
+	if sealedOnly {
+		// A historical recovery must distinguish absent days from an observed
+		// day whose inventory was unknown. Regular charts keep placeholder days.
+		metrics.Trend = slices.DeleteFunc(metrics.Trend, func(point db.FindingMetricTrend) bool { return days[point.Day] == nil })
+	}
+	return metrics, nil
 }
 
 func summarize(from, to string, days map[string]*daily, f db.FindingMetricsFilter, names labels) db.FindingMetricsReport {

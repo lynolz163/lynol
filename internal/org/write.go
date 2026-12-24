@@ -43,7 +43,7 @@ func (s *Store) Change(ctx context.Context, c Command) (ChangeResult, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return ChangeResult{}, err
 	}
-	if err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'admin','ARTEX','ARTEX 管理员','running',$4) RETURNING id`, c.IdempotencyKey, digest, c.Kind+"_"+c.Action, at).Scan(&op); err != nil {
+	if err = tx.QueryRowContext(ctx, `INSERT INTO org.change_operation(idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'admin','lynol','lynol 管理员','running',$4) RETURNING id`, c.IdempotencyKey, digest, c.Kind+"_"+c.Action, at).Scan(&op); err != nil {
 		return ChangeResult{}, err
 	}
 	r, err := s.changeTx(ctx, tx, c, op, at)
@@ -65,7 +65,7 @@ func (s *Store) Change(ctx context.Context, c Command) (ChangeResult, error) {
 func rotateOwners(ctx context.Context, tx *sql.Tx, table, key, columns string, id int64, at time.Time, future bool, op string, values ...any) error {
 	q := fmt.Sprintf(`WITH closed AS (UPDATE org.%s SET valid_to=$2::timestamptz WHERE %s=$1 AND valid_to IS NULL AND voided_at IS NULL AND (NOT $3::boolean OR finding_to IS NULL OR finding_to>$2::timestamptz) RETURNING *)
  INSERT INTO org.%s(%s,%s,valid_from,finding_from,finding_to,operation_id,created_by)
- SELECT %s,%s,$2::timestamptz,finding_from,LEAST(finding_to,$2::timestamptz),$4::uuid,'ARTEX 管理员' FROM closed WHERE $3::boolean AND (finding_from IS NULL OR finding_from<$2::timestamptz)`, table, key, table, key, columns, key, columns)
+ SELECT %s,%s,$2::timestamptz,finding_from,LEAST(finding_to,$2::timestamptz),$4::uuid,'lynol 管理员' FROM closed WHERE $3::boolean AND (finding_from IS NULL OR finding_from<$2::timestamptz)`, table, key, table, key, columns, key, columns)
 	if _, err := tx.ExecContext(ctx, q, id, at, future, op); err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func rotateOwners(ctx context.Context, tx *sql.Tx, table, key, columns string, i
 		marks += fmt.Sprintf("$%d", i+5)
 		args = append(args, v)
 	}
-	q = fmt.Sprintf(`INSERT INTO org.%s(%s,%s,valid_from,finding_from,operation_id,created_by) VALUES($1,%s,$2::timestamptz,CASE WHEN $3::boolean THEN $2::timestamptz ELSE NULL END,$4::uuid,'ARTEX 管理员')`, table, key, columns, marks)
+	q = fmt.Sprintf(`INSERT INTO org.%s(%s,%s,valid_from,finding_from,operation_id,created_by) VALUES($1,%s,$2::timestamptz,CASE WHEN $3::boolean THEN $2::timestamptz ELSE NULL END,$4::uuid,'lynol 管理员')`, table, key, columns, marks)
 	_, err := tx.ExecContext(ctx, q, args...)
 	return err
 }
@@ -144,7 +144,7 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 			changed := true
 			if c.ID == 0 {
 				v.Active = true
-				err = tx.QueryRowContext(ctx, "INSERT INTO org.department(name,code,channel_ids,created_by) VALUES($1,$2,$3,'ARTEX 管理员') RETURNING id", v.Name, v.Code, nonNil(v.ChannelIDs)).Scan(&c.ID)
+				err = tx.QueryRowContext(ctx, "INSERT INTO org.department(name,code,channel_ids,created_by) VALUES($1,$2,$3,'lynol 管理员') RETURNING id", v.Name, v.Code, nonNil(v.ChannelIDs)).Scan(&c.ID)
 			} else {
 				o := old.(Department)
 				if o.Active && !v.Active {
@@ -166,7 +166,7 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 				return r, err
 			}
 			if c.ID == 0 {
-				err = tx.QueryRowContext(ctx, "INSERT INTO org.dev_group(name,department_id,created_by) VALUES($1,$2,'ARTEX 管理员') RETURNING id", v.Name, v.DepartmentID).Scan(&c.ID)
+				err = tx.QueryRowContext(ctx, "INSERT INTO org.dev_group(name,department_id,created_by) VALUES($1,$2,'lynol 管理员') RETURNING id", v.Name, v.DepartmentID).Scan(&c.ID)
 			} else {
 				o := old.(Group)
 				if o.DepartmentID != v.DepartmentID {
@@ -180,25 +180,13 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 		case "person":
 			var v Person
 			json.Unmarshal(c.Data, &v)
-			if err = activeRef(ctx, tx, "department", "department_id", v.DepartmentID); err != nil {
+			if err = validatePersonMembership(ctx, tx, v); err != nil {
 				return r, err
-			}
-			if err = activeRef(ctx, tx, "dev_group", "dev_group_id", v.DevGroupID); err != nil {
-				return r, err
-			}
-			if v.DevGroupID != nil {
-				var dept int64
-				if err = tx.QueryRowContext(ctx, "SELECT department_id FROM org.dev_group WHERE id=$1", v.DevGroupID).Scan(&dept); err != nil {
-					return r, err
-				}
-				if v.DepartmentID == nil || dept != *v.DepartmentID {
-					return r, bad("dev_group_id", "请选择所属部门内的研发组")
-				}
 			}
 			changed := true
 			if c.ID == 0 {
 				v.Active = true
-				err = tx.QueryRowContext(ctx, "INSERT INTO org.app_user(name,email,department_id,dev_group_id,created_by) VALUES($1,$2,$3,$4,'ARTEX 管理员') RETURNING id", v.Name, v.Email, v.DepartmentID, v.DevGroupID).Scan(&c.ID)
+				err = tx.QueryRowContext(ctx, "INSERT INTO org.app_user(name,email,department_id,dev_group_id,created_by) VALUES($1,$2,$3,$4,'lynol 管理员') RETURNING id", v.Name, v.Email, v.DepartmentID, v.DevGroupID).Scan(&c.ID)
 			} else {
 				o := old.(Person)
 				if o.Active && !v.Active {
@@ -210,7 +198,7 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 			if err == nil && changed {
 				_, err = tx.ExecContext(ctx, "UPDATE org.app_user_state_history SET valid_to=$2 WHERE user_id=$1 AND valid_to IS NULL AND voided_at IS NULL", c.ID, at)
 				if err == nil {
-					_, err = tx.ExecContext(ctx, "INSERT INTO org.app_user_state_history(user_id,department_id,dev_group_id,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,'ARTEX 管理员')", c.ID, v.DepartmentID, v.DevGroupID, v.Active, at, op)
+					_, err = tx.ExecContext(ctx, "INSERT INTO org.app_user_state_history(user_id,department_id,dev_group_id,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,'lynol 管理员')", c.ID, v.DepartmentID, v.DevGroupID, v.Active, at, op)
 				}
 			}
 		case "business_line":
@@ -242,9 +230,9 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 			changed := true
 			if c.ID == 0 {
 				v.Active = true
-				err = tx.QueryRowContext(ctx, "INSERT INTO org.business_line(name,code,department_id,channel_ids,created_by) VALUES($1,$2,$3,$4,'ARTEX 管理员') RETURNING id", v.Name, v.Code, v.DepartmentID, nonNil(v.ChannelIDs)).Scan(&c.ID)
+				err = tx.QueryRowContext(ctx, "INSERT INTO org.business_line(name,code,department_id,channel_ids,created_by) VALUES($1,$2,$3,$4,'lynol 管理员') RETURNING id", v.Name, v.Code, v.DepartmentID, nonNil(v.ChannelIDs)).Scan(&c.ID)
 				if err == nil {
-					_, err = tx.ExecContext(ctx, "INSERT INTO org.business_line_department_history(business_line_id,department_id,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,'ARTEX 管理员')", c.ID, v.DepartmentID, at, op)
+					_, err = tx.ExecContext(ctx, "INSERT INTO org.business_line_department_history(business_line_id,department_id,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,'lynol 管理员')", c.ID, v.DepartmentID, at, op)
 				}
 			} else {
 				o := old.(BusinessLine)
@@ -272,7 +260,7 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 				return r, err
 			}
 			for _, g := range v.GroupIDs {
-				if _, err = tx.ExecContext(ctx, "INSERT INTO org.dev_group_business_line(dev_group_id,business_line_id,department_id,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,'ARTEX 管理员')", g, c.ID, v.DepartmentID, at, op); err != nil {
+				if _, err = tx.ExecContext(ctx, "INSERT INTO org.dev_group_business_line(dev_group_id,business_line_id,department_id,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,'lynol 管理员')", g, c.ID, v.DepartmentID, at, op); err != nil {
 					return r, err
 				}
 			}
@@ -288,7 +276,7 @@ func (s *Store) changeTx(ctx context.Context, tx *sql.Tx, c Command, op string, 
 				if v.SLA != nil {
 					days = jsonValue(v.SLA)
 				}
-				_, err = tx.ExecContext(ctx, "INSERT INTO org.sla_policy_history(business_line_id,days,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,'ARTEX 管理员')", c.ID, days, at, op)
+				_, err = tx.ExecContext(ctx, "INSERT INTO org.sla_policy_history(business_line_id,days,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,'lynol 管理员')", c.ID, days, at, op)
 			}
 		case "fallback":
 			var v struct {
@@ -326,4 +314,21 @@ func nonNil(v []int64) []int64 {
 		return []int64{}
 	}
 	return v
+}
+
+func validatePersonMembership(ctx context.Context, tx *sql.Tx, v Person) error {
+	if err := activeRef(ctx, tx, "department", "department_id", v.DepartmentID); err != nil {
+		return err
+	}
+	if v.DevGroupID == nil {
+		return nil
+	}
+	var valid bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM org.dev_group WHERE id=$1 AND department_id=$2 AND active)", v.DevGroupID, v.DepartmentID).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return bad("dev_group_id", "请选择所属部门内已启用的研发组")
+	}
+	return nil
 }

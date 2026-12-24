@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,5 +46,29 @@ func TestFindingMilestoneTimeAPI(t *testing.T) {
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || result.RecordedAt.Before(started) || result.RecordedAt.After(finished) {
 		t.Fatalf("omitted timestamp no longer records current time: %d %s %v", response.Code, response.Body.String(), err)
+	}
+}
+
+func TestFindingMilestoneArchiveConflictAPI(t *testing.T) {
+	s, finding, request := trafficEvidenceServer(t)
+	f, err := s.m.pg.GetFinding(finding.FindingID)
+	if err != nil || f.TaskID == nil {
+		t.Fatal(f, err)
+	}
+	if _, err := s.m.pg.Exec(`INSERT INTO task_archives(task_id,state) VALUES($1,'archiving')`, *f.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	for _, milestone := range []struct{ field, action string }{{"dispatched", "dispatch"}, {"developer_fixed", "developer-fixed"}} {
+		for _, endpoint := range []struct{ path, body string }{
+			{fmt.Sprintf("/api/exploration/findings/%d/milestones", f.ID), fmt.Sprintf(`{"milestone":%q}`, milestone.field)},
+			{"/api/exploration/findings/milestones", fmt.Sprintf(`{"finding_ids":["%d"],"milestone":%q}`, f.ID, milestone.field)},
+			{fmt.Sprintf("/api/tasks/%d/findings/%s", *f.TaskID, milestone.action), `{}`},
+			{fmt.Sprintf("/api/tasks/%d/findings/%s-preview", *f.TaskID, milestone.action), `{}`},
+		} {
+			got := request("POST", endpoint.path, endpoint.body)
+			if got.Code != 409 || !strings.Contains(got.Body.String(), "归档") {
+				t.Fatalf("%s %s: %d %s", milestone.field, endpoint.path, got.Code, got.Body.String())
+			}
+		}
 	}
 }

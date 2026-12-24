@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 func TestTaskFindingDeveloperFixedAPIUsesTaskScopeAndChosenTime(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("task dispatch integration test requires explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("task dispatch integration test requires explicit LYNOL_PG_DSN")
 	}
 	s, finding, request := trafficEvidenceServer(t)
 	f, err := s.m.pg.GetFinding(finding.FindingID)

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 func TestFindingManualContactAPIValidationAndPersistence(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("manual contact integration requires explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("manual contact integration requires explicit LYNOL_PG_DSN")
 	}
 	s, finding, request := trafficEvidenceServer(t)
 	path := fmt.Sprintf("/api/exploration/findings/%d/manual-contact", finding.FindingID)
@@ -80,8 +80,8 @@ func TestFindingManualContactRequiresAdministratorSession(t *testing.T) {
 }
 
 func TestFindingManualContactArchiveConflict(t *testing.T) {
-	if os.Getenv("ARTEX_PG_DSN") == "" {
-		t.Skip("manual contact integration requires explicit ARTEX_PG_DSN")
+	if os.Getenv("LYNOL_PG_DSN") == "" {
+		t.Skip("manual contact integration requires explicit LYNOL_PG_DSN")
 	}
 	s, finding, request := trafficEvidenceServer(t)
 	path := fmt.Sprintf("/api/exploration/findings/%d/manual-contact", finding.FindingID)

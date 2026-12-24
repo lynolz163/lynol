@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -67,9 +67,9 @@ var testSchema struct {
 
 func testStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("ARTEX_ORG_TEST_DSN")
+	dsn := os.Getenv("LYNOL_ORG_TEST_DSN")
 	if dsn == "" {
-		t.Skip("ARTEX_ORG_TEST_DSN required; production configuration is never read")
+		t.Skip("LYNOL_ORG_TEST_DSN required; production configuration is never read")
 	}
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -198,10 +198,20 @@ func TestTodayUsesTemporalOwnershipWhileEventCountsStayAtDiscovery(t *testing.T)
 	if err = s.DB.QueryRowContext(ctx, `INSERT INTO findings(asset_ids,severity,status,name,assignment_source) VALUES(jsonb_build_array($1::bigint),'high','pending','live ownership test','manual') RETURNING id`, asset).Scan(&finding); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Refresh(ctx, time.Now()); err != nil {
-		t.Fatal(err)
+	// Discovery and assignment times come from the database. Use its clock
+	// for the cutoff as well when PostgreSQL is in a separate container.
+	refresh := func() string {
+		t.Helper()
+		var now time.Time
+		if err := s.DB.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Refresh(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		return date(now).Format(time.DateOnly)
 	}
-	day := date(time.Now()).Format("2006-01-02")
+	day := refresh()
 	before, err := s.Metrics(ctx, day, day, db.FindingMetricsFilter{DepartmentID: &a})
 	if err != nil {
 		t.Fatal(err)
@@ -210,9 +220,7 @@ func TestTodayUsesTemporalOwnershipWhileEventCountsStayAtDiscovery(t *testing.T)
 		t.Fatalf("initial %+v", before)
 	}
 	assign(b)
-	if err = s.Refresh(ctx, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	refresh()
 	old, err := s.Metrics(ctx, day, day, db.FindingMetricsFilter{DepartmentID: &a})
 	if err != nil {
 		t.Fatal(err)
@@ -329,10 +337,10 @@ func TestDepartmentQueueUsesOnlyItsHeadChannelsAndDoesNotSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.QueueReport(ctx, id, notify.ReportContent{ID: id, Title: "fixture report"}); err != nil {
+	if _, err = s.QueueReport(ctx, id, notify.ReportContent{ID: id, Title: "fixture report"}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.QueueReport(ctx, id, notify.ReportContent{ID: id, Title: "fixture report"}); err != nil {
+	if _, err = s.QueueReport(ctx, id, notify.ReportContent{ID: id, Title: "fixture report"}); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -345,7 +353,7 @@ func TestDepartmentQueueUsesOnlyItsHeadChannelsAndDoesNotSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.QueueReport(ctx, otherID, notify.ReportContent{ID: otherID}); err != nil {
+	if _, err = s.QueueReport(ctx, otherID, notify.ReportContent{ID: otherID}); err != nil {
 		t.Fatal(err)
 	}
 	var contextRaw []byte

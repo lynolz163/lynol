@@ -51,10 +51,11 @@ func (s *Store) rulePreview(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Store) ruleApply(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Include  bool   `json:"include_rule_owned"`
-		Scope    string `json:"scope"`
-		Revision int64  `json:"config_revision"`
-		Key      string `json:"idempotency_key"`
+		Include      bool   `json:"include_rule_owned"`
+		Scope        string `json:"scope"`
+		Revision     int64  `json:"config_revision"`
+		PreviewToken string `json:"preview_token"`
+		Key          string `json:"idempotency_key"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -64,7 +65,7 @@ func (s *Store) ruleApply(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/org/rules/apply-preview" {
 		v, e = s.ApplyRulesPreview(r.Context(), b.Include, b.Scope)
 	} else {
-		v, e = s.ApplyRules(r.Context(), b.Include, b.Scope, b.Revision, b.Key)
+		v, e = s.ApplyRules(r.Context(), b.Include, b.Scope, b.Revision, b.PreviewToken, b.Key)
 	}
 	if e != nil {
 		writeError(w, e)

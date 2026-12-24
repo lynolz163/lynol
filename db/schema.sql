@@ -1,4 +1,4 @@
--- ARTEX PostgreSQL schema (单一数据源)
+-- lynol PostgreSQL schema (单一数据源)
 -- 幂等：可重复执行（IF NOT EXISTS / OR REPLACE / DROP TRIGGER IF EXISTS）。
 
 -- =====================================================================
@@ -984,6 +984,8 @@ CREATE TABLE IF NOT EXISTS conversation_activities (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_conv_act ON conversation_activities(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_conv_retest_initial ON conversation_activities(summary,conversation_id)
+  WHERE kind='user' AND worker='retester';
 CREATE INDEX IF NOT EXISTS idx_conv_act_tool_call ON conversation_activities(conversation_id, tool_use_id, id)
   WHERE kind IN ('tool_use', 'tool_result');
 
@@ -1408,7 +1410,7 @@ CREATE TABLE IF NOT EXISTS finding_owner_dispatch_batches (
     channel_name TEXT NOT NULL,
     scope TEXT NOT NULL CHECK (scope IN ('tasks','all_open')),
     task_ids BIGINT[] NOT NULL DEFAULT '{}',
-    created_by TEXT NOT NULL DEFAULT 'ARTEX 管理员',
+    created_by TEXT NOT NULL DEFAULT 'lynol 管理员',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS finding_owner_dispatch_recipients (

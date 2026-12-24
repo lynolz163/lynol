@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/internal/org"
+	"github.com/lynolz163/lynol/internal/org"
 )
 
 // CompleteTaskArchive performs the hot-store compaction only after the external
@@ -84,7 +84,7 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 	if _, err := tx.Exec(`DELETE FROM side_question_sessions WHERE task_id=$1`, taskID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`SELECT set_config('artex.finding_archiving','true',true)`); err != nil {
+	if _, err := tx.Exec(`SELECT set_config('lynol.finding_archiving','true',true)`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM findings WHERE task_id=$1`, taskID); err != nil {
@@ -277,6 +277,38 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 		if err := insertArchiveRows(tx, table, remappedTables[table]); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", table, err)
 		}
+	}
+	if snapshot.FormatVersion >= 4 {
+		raw := snapshot.Tables["finding_retests"]
+		expected, ok := snapshot.DataCounts["finding_retests"]
+		if !ok || len(raw) == 0 {
+			return nil, fmt.Errorf("%w: missing finding_retests", ErrTaskArchiveFormatMismatch)
+		}
+		var restored, total, missingConversations int64
+		err := tx.QueryRow(`WITH archived AS (
+			SELECT * FROM json_populate_recordset(NULL::finding_retests,$1::json)
+		), restored AS (
+			INSERT INTO finding_retests(id,finding_id,conversation_id,status,verdict,notes,snapshot,summary,evidence,error,created_at,started_at,finished_at)
+			SELECT r.id,r.finding_id,c.id,r.status,r.verdict,r.notes,r.snapshot,r.summary,r.evidence,r.error,r.created_at,r.started_at,r.finished_at
+			FROM archived r JOIN findings f ON f.id=r.finding_id AND f.task_id=$2
+			LEFT JOIN conversations c ON c.id=r.conversation_id
+			WHERE r.status IN ('completed','failed','stopped')
+			RETURNING conversation_id
+		)
+		SELECT (SELECT count(*) FROM restored), (SELECT count(*) FROM archived),
+			(SELECT count(conversation_id) FROM archived) - (SELECT count(conversation_id) FROM restored)`,
+			string(raw), taskID).Scan(&restored, &total, &missingConversations)
+		if err != nil {
+			return nil, fmt.Errorf("restore finding_retests: %w", err)
+		}
+		if restored != total || total != expected {
+			return nil, fmt.Errorf("%w: finding_retests restored %d of %d rows, expected %d", ErrTaskArchiveFormatMismatch, restored, total, expected)
+		}
+		if missingConversations > 0 {
+			warnings = append(warnings, fmt.Sprintf("%d 条复测记录的原会话已删除，已恢复复测明细并移除失效链接", missingConversations))
+		}
+	} else {
+		warnings = append(warnings, "此旧版归档未保存复测明细；还原后可在漏洞详情查看同库流转记录和原会话能证实的历史。两处均缺失的内容无法恢复")
 	}
 	if err := restoreFindingTrafficTx(tx, snapshot); err != nil {
 		return nil, fmt.Errorf("restore finding traffic: %w", err)

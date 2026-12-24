@@ -21,6 +21,7 @@ function Report() {
     current: FindingMetricsReport;
     previous?: FindingMetricsReport;
     attribution_version?: number;
+    recoveryNote?: string;
   }>();
   const [error, setError] = useState("");
   const [directory, setDirectory] = useState<OrgDirectory>();
@@ -60,6 +61,7 @@ function Report() {
           current: report.current,
           previous: report.previous,
           attribution_version: report.attribution_version,
+          recoveryNote: report.delivery_state === "historical_recovery" ? report.delivery_context?.message : undefined,
         };
       }
       const filter = {
@@ -98,7 +100,7 @@ function Report() {
         正在读取报告…
       </p>
     );
-  const sheets = governanceSheets(data.current, data.from, data.to, data.filter, data.previous, directory);
+  const sheets = governanceSheets(data.current, data.from, data.to, data.filter, data.previous, directory, data.recoveryNote);
   return (
     <main className="governance-print mx-auto max-w-6xl space-y-6 bg-white p-6 text-slate-900 md:p-10">
       <style>{`@page{size:A4 landscape;margin:12mm}@media print{html,body{background:white!important;overflow:visible!important;height:auto!important}.governance-print{max-width:none!important;padding:0!important;font-size:10px!important}.governance-print .no-print{display:none!important}.governance-print section{break-inside:auto}.governance-print tr{break-inside:avoid}.governance-print thead{display:table-header-group}.governance-print h2{break-after:avoid}}`}</style>
@@ -110,7 +112,7 @@ function Report() {
         <Button
           variant="outline"
           onClick={() =>
-            downloadGovernanceWorkbook(data.current, data.from, data.to, data.filter, data.previous, directory)
+            downloadGovernanceWorkbook(data.current, data.from, data.to, data.filter, data.previous, directory, data.recoveryNote)
           }
         >
           导出 Excel

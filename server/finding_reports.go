@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/org"
-	orgreport "github.com/Autumn-27/artex/internal/report"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/internal/org"
+	orgreport "github.com/lynolz163/lynol/internal/report"
+	"github.com/lynolz163/lynol/notify"
 )
 
 func validFindingMetricsFilter(f db.FindingMetricsFilter) bool {
@@ -78,12 +78,18 @@ func (s *Server) findingReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		items, err := pg.ListFindingReports(r.Context())
+		q := r.URL.Query()
+		kind := q.Get("kind")
+		if kind != "" && kind != "weekly" && kind != "monthly" {
+			writeErr(w, 400, "无效报告类型")
+			return
+		}
+		result, err := pg.FindingReportPage(r.Context(), kind, findingPaginationParam(q.Get("page"), 1, 0), findingPaginationParam(q.Get("page_size"), 50, 100))
 		if err != nil {
 			writeErr(w, 500, "读取报告历史失败")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"items": items})
+		writeJSON(w, 200, result)
 		return
 	}
 	var body struct {
@@ -141,7 +147,9 @@ func findingReportContent(report *db.SavedFindingReport) notify.ReportContent {
 	previous := report.Previous
 	summary := current.Summary
 	line := fmt.Sprintf("新增 %d · 关闭 %d · 重开 %d", summary.New, summary.Closed, summary.Reopened)
-	if previous != nil && previous.GeneratedAt != nil {
+	if previous != nil && (current.DataQuality.MissingSnapshotDays > 0 || previous.DataQuality.MissingSnapshotDays > 0) {
+		line += fmt.Sprintf("；本期缺少日快照 %d 天，上期缺少 %d 天，暂不显示环比", current.DataQuality.MissingSnapshotDays, previous.DataQuality.MissingSnapshotDays)
+	} else if previous != nil && previous.GeneratedAt != nil {
 		line += fmt.Sprintf("；较上期新增 %+d、关闭 %+d", summary.New-previous.Summary.New, summary.Closed-previous.Summary.Closed)
 	}
 	lines := []string{line}
@@ -238,41 +246,64 @@ func (s *Server) generateDueFindingReports(ctx context.Context, now time.Time) e
 	}
 	store := orgreport.New(s.m.pg.DB)
 	refreshed := false
+	queueDepartment := func(schedule db.FindingReportSchedule, occurrence time.Time, department int64) (bool, error) {
+		filter := schedule.Filter
+		filter.DepartmentID = &department
+		filter.AttributionVersion = 1
+		id, queued, err := store.ExistingReport(ctx, schedule.Kind, occurrence, filter)
+		if err != nil || queued {
+			return queued, err
+		}
+		if id == 0 {
+			if !refreshed {
+				if err := store.Refresh(ctx, now); err != nil {
+					return false, err
+				}
+				refreshed = true
+			}
+			id, err = store.StoreReport(ctx, schedule.Kind, occurrence, filter)
+			if err != nil {
+				return false, err
+			}
+		}
+		saved, err := s.m.pg.GetFindingReport(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		return store.QueueReport(ctx, id, findingReportContent(saved))
+	}
 	for _, schedule := range schedules {
 		// Legacy schedules cannot silently acquire a new organization identity.
 		if schedule.ScopeMode != "departments" || !db.FindingReportScheduleDue(schedule, now) {
 			continue
 		}
-		for _, department := range schedule.DepartmentIDs {
-			filter := schedule.Filter
-			filter.DepartmentID = &department
-			filter.AttributionVersion = 1
-			id, queued, e := store.ExistingReport(ctx, schedule.Kind, now, filter)
-			if e != nil {
-				return e
-			}
-			if queued {
-				continue
-			}
-			if id == 0 {
-				if !refreshed {
-					if e = store.Refresh(ctx, now); e != nil {
-						return e
-					}
-					refreshed = true
+		period := schedule.PendingPeriod
+		for due := schedule.Occurrence(period); !due.After(now); {
+			allQueued := true
+			for _, department := range schedule.DepartmentIDs {
+				queued, err := queueDepartment(schedule, due, department)
+				if err != nil {
+					return err
 				}
-				id, e = store.StoreReport(ctx, schedule.Kind, now, filter)
-				if e != nil {
-					return e
-				}
+				allQueued = allQueued && queued
 			}
-			saved, e := s.m.pg.GetFindingReport(ctx, id)
-			if e != nil {
-				return e
+			// Retry unavailable routes during their calendar period, as before.
+			// A saved older report with an unavailable route must not block later periods.
+			if !allQueued && due.Equal(schedule.Occurrence(now)) {
+				break
 			}
-			if e = store.QueueReport(ctx, id, findingReportContent(saved)); e != nil {
-				return e
+			next := due.AddDate(0, 0, 7)
+			if schedule.Kind == "monthly" {
+				next = due.AddDate(0, 1, 0)
 			}
+			advanced, err := s.m.pg.AdvanceFindingReportSchedule(ctx, schedule.Kind, period, next)
+			if err != nil {
+				return err
+			}
+			if !advanced {
+				break
+			}
+			period, due = next, next
 		}
 	}
 	return nil

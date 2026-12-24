@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/notify"
 	"github.com/google/uuid"
 )
 
@@ -97,9 +97,9 @@ func ownerDispatchSMTP(t *testing.T, replies ...string) (string, int, <-chan own
 
 func ownerDispatchDeliveryFixture(t *testing.T, mode string, replies ...string) (*Notifier, *db.NotificationChannel, context.Context, <-chan ownerDispatchSMTPMessage) {
 	t.Helper()
-	dsn := os.Getenv("ARTEX_PG_DSN")
+	dsn := os.Getenv("LYNOL_PG_DSN")
 	if dsn == "" {
-		t.Skip("explicit disposable ARTEX_PG_DSN is required")
+		t.Skip("explicit disposable LYNOL_PG_DSN is required")
 	}
 	pg, err := db.Open(dsn)
 	if err != nil {
@@ -110,7 +110,7 @@ func ownerDispatchDeliveryFixture(t *testing.T, mode string, replies ...string) 
 	t.Cleanup(cancel)
 	t.Setenv(notify.AllowLocalTargetsEnv, "1")
 	host, port, messages := ownerDispatchSMTP(t, replies...)
-	cfg, _ := json.Marshal(map[string]any{"host": host, "port": port, "from": "artex@example.invalid",
+	cfg, _ := json.Marshal(map[string]any{"host": host, "port": port, "from": "lynol@example.invalid",
 		"to": []any{"global-recipient@example.invalid"}, "cc": []any{"global-copy@example.invalid"}})
 	enabled := true
 	channel := &db.NotificationChannel{Name: "owner-dispatch-fixture-" + uuid.NewString(), Kind: notify.KindEmail,
@@ -199,7 +199,7 @@ func TestOwnerDispatchDeliveryIsolatedFrozenRecipientsAndFullMIME(t *testing.T) 
 	if err != nil || len(digest) != 0 {
 		t.Fatalf("digest claimed recipients: %d %v", len(digest), err)
 	}
-	n.stepRealtime(ctx, ch, 2, "https://artex.example.invalid")
+	n.stepRealtime(ctx, ch, 2, "https://lynol.example.invalid")
 	for i, recipient := range []string{"a@example.invalid", "b@example.invalid"} {
 		var raw ownerDispatchSMTPMessage
 		select {

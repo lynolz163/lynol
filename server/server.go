@@ -19,29 +19,32 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/llmpool"
-	"github.com/Autumn-27/artex/llmrec"
-	"github.com/Autumn-27/artex/report"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/lynolz163/lynol/agent"
+	"github.com/lynolz163/lynol/db"
+	"github.com/lynolz163/lynol/intercept"
+	"github.com/lynolz163/lynol/llmpool"
+	"github.com/lynolz163/lynol/llmrec"
+	"github.com/lynolz163/lynol/report"
+	"github.com/lynolz163/lynol/traffic"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 )
 
-// BuildVersion is the backend application version, injected from cmd/artex at
+// BuildVersion is the backend application version, injected from cmd/lynol at
 // startup (which in turn gets it from -ldflags "-X main.version=<tag>").
 // Defaults to "dev" for local builds. Exposed to the frontend via GET /api/health.
 var BuildVersion = "dev"
 
-// Server exposes the ARTEX backend over a JSON HTTP API for the shadcn/ui
+// Server exposes the lynol backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
 	m      *Manager
 	engine *Engine
 	ctx    context.Context
+
+	sessionMu      sync.Mutex
+	sessionRevoked chan struct{}
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
@@ -665,14 +668,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/logs", s.getLogs)
 	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
-	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
+	mux.HandleFunc("GET /api/logs/stream", s.sessionStream(s.streamLogs))
 
 	// 页面一键更新。走的是默认的 JWT 鉴权（auth.go 只放行 /api/auth/* 和
 	// /api/health），所以这几个改动程序自身的接口天然需要登录。
 	mux.HandleFunc("GET /api/update/check", s.updateCheck)
 	mux.HandleFunc("POST /api/update/apply", s.updateApply)
 	mux.HandleFunc("POST /api/update/rollback", s.updateRollback)
-	mux.HandleFunc("GET /api/update/stream", s.updateStream)
+	mux.HandleFunc("GET /api/update/stream", s.sessionStream(s.updateStream))
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
@@ -807,7 +810,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/activity/history", s.activityHistory)
 	mux.HandleFunc("GET /api/exploration/main-sessions", s.mainSessions)
 	mux.HandleFunc("POST /api/exploration/main-session/new", s.newMainSession)
-	mux.HandleFunc("GET /api/exploration/activity/stream", s.streamActivity)
+	mux.HandleFunc("GET /api/exploration/activity/stream", s.sessionStream(s.streamActivity))
 	mux.HandleFunc("GET /api/exploration/activity/{seq}", s.activityDetail)
 	mux.HandleFunc("GET /api/exploration/tokens", s.tokenStats)
 	mux.HandleFunc("GET /api/tokens/daily", s.tokenDailyStats)
@@ -979,7 +982,7 @@ func (s *Server) Handler() http.Handler {
 // --- handlers ---
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true, "service": "artex", "version": BuildVersion})
+	writeJSON(w, 200, map[string]any{"ok": true, "service": "lynol", "version": BuildVersion})
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
@@ -2146,6 +2149,8 @@ func (s *Server) recordFindingMilestone(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case errors.Is(err, db.ErrInvalidFindingMilestone), errors.Is(err, db.ErrInvalidFindingMilestoneTime):
 		writeErr(w, 400, err.Error())
+	case errors.Is(err, db.ErrTaskArchiveState):
+		writeErr(w, http.StatusConflict, findingMilestoneArchiveMessage)
 	case errors.Is(err, db.ErrFindingNotFound):
 		writeErr(w, 404, err.Error())
 	case err != nil:
@@ -2187,6 +2192,10 @@ func (s *Server) recordFindingMilestoneBatch(w http.ResponseWriter, r *http.Requ
 	recorded, err := pg.RecordFindingMilestoneBatch(r.Context(), ids, body.Milestone, body.RecordedAt)
 	if errors.Is(err, db.ErrInvalidFindingMilestone) || errors.Is(err, db.ErrInvalidFindingMilestoneTime) {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if errors.Is(err, db.ErrTaskArchiveState) {
+		writeErr(w, http.StatusConflict, findingMilestoneArchiveMessage)
 		return
 	}
 	if err != nil {
@@ -2244,7 +2253,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stage, err := os.MkdirTemp("", "artex-finding-export-")
+	stage, err := os.MkdirTemp("", "lynol-finding-export-")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -3052,6 +3061,9 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	lines, cursor := logSink.recent(since, 1000)
 	for _, l := range lines {
+		if r.Context().Err() != nil {
+			return
+		}
 		send(l)
 	}
 	if cursor > since {
@@ -3137,12 +3149,15 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	// the id<=since skip below drops any that this replay already covered.
 	const replayBatch = 500
 	for {
-		items, cursor, err := t.Store.ActivityList(intentPtr, since, replayBatch)
+		items, cursor, err := t.Store.ActivityListContext(r.Context(), intentPtr, since, replayBatch)
 		if err != nil {
 			log.Printf("[activity/stream] task=%s replay since=%d: %v", t.ID, since, err)
 			return
 		}
 		for _, a := range items {
+			if r.Context().Err() != nil {
+				return
+			}
 			sendSSE(a)
 		}
 		if cursor > since {
@@ -3987,7 +4002,7 @@ func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Last-Event-ID")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(204)
 			return

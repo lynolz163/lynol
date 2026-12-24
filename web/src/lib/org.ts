@@ -79,6 +79,7 @@ export interface OrgCommand {
   scope: OrgScope;
   receiver_id?: number;
   confirm_impact?: boolean;
+  disable_migrated_rules?: boolean;
   idempotency_key: string;
   channel_drafts?: OrgNotificationDraft[];
   shared_channel_confirmed_ids?: number[];
@@ -116,6 +117,8 @@ export interface OrgImpact {
   open: number;
   assets: number;
   business_lines: OrgRole[];
+  migrated_rules: OrgRule[];
+  unavailable_rules: OrgRule[];
   roles: OrgRole[];
 }
 export interface OrgAudit {
@@ -146,7 +149,7 @@ export class OrgAPIError extends Error {
 
 // Organization requests use the real API even while the rest of a local preview uses fixtures.
 async function request<T>(path: string, body?: unknown, method?: string): Promise<T> {
-  const token = typeof window === "undefined" ? null : localStorage.getItem("artex_token");
+  const token = typeof window === "undefined" ? null : localStorage.getItem("lynol_token");
   const response = await fetch(`/api/org${path}`, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
@@ -198,6 +201,8 @@ export const orgAPI = {
 
 export interface OrgRule {
   target_unavailable?: boolean;
+  target_issue?: string;
+  disabled_on_migration?: boolean;
   id: number;
   revision: number;
   match_type: "domain" | "ip_cidr";
@@ -206,6 +211,10 @@ export interface OrgRule {
   business_line_id: number | null;
   priority: number;
   active: boolean;
+}
+export function ruleStatusLabel(rule: OrgRule) {
+  if (rule.active) return rule.target_issue ?? "已启用";
+  return rule.disabled_on_migration ? "随业务线迁移时停用" : "已停用";
 }
 export interface OrgRuleMatch {
   status: "matched" | "conflict" | "unmatched";
@@ -245,6 +254,8 @@ export interface OrgRulePreview {
   items: OrgAsset[];
 }
 export interface OrgRuleApplication {
+  targets: { department_id: number; business_line_id: number | null; count: number }[];
+  preview_token: string;
   affected_open: number;
   config_revision: number;
   assigned: number;
@@ -271,8 +282,14 @@ export const orgAssetAPI = {
   previewRule: (rule: OrgRule) => request<OrgRulePreview>("/rules/preview", { rule }),
   previewApplication: (include_rule_owned: boolean, scope: OrgScope) =>
     request<OrgRuleApplication>("/rules/apply-preview", { include_rule_owned, scope }),
-  applyRules: (include_rule_owned: boolean, scope: OrgScope, config_revision: number, key: string) =>
-    request<OrgRuleApplication>("/rules/apply", { include_rule_owned, scope, config_revision, idempotency_key: key }),
+  applyRules: (include_rule_owned: boolean, scope: OrgScope, preview: OrgRuleApplication, key: string) =>
+    request<OrgRuleApplication>("/rules/apply", {
+      include_rule_owned,
+      scope,
+      config_revision: preview.config_revision,
+      preview_token: preview.preview_token,
+      idempotency_key: key,
+    }),
 };
 
 export interface OrgAssignmentFilter {

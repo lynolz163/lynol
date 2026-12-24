@@ -316,7 +316,7 @@ func (s *Store) ImportPeople(ctx context.Context, request ImportRequest) (Import
 		return result, err
 	}
 	result = ImportResult{Created: preview.Created, Updated: preview.Updated, OperationID: uuid.NewString()}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO org.change_operation(id,idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'people_import','admin','ARTEX','ARTEX 管理员','running',$4)`, result.OperationID, request.IdempotencyKey, hash, at); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO org.change_operation(id,idempotency_key,request_hash,kind,actor_type,actor_id,actor_label,state,effective_at) VALUES($1,$2,$3,'people_import','admin','lynol','lynol 管理员','running',$4)`, result.OperationID, request.IdempotencyKey, hash, at); err != nil {
 		return result, err
 	}
 	for _, row := range preview.Rows {

@@ -56,7 +56,7 @@ func (d *DB) SetFindingManualContact(ctx context.Context, id int64, name, email 
 		return out, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO finding_history(finding_id,kind,actor,occurred_at,metadata)
- VALUES($1,'manual_contact_changed','ARTEX 管理员',$2,
+ VALUES($1,'manual_contact_changed','lynol 管理员',$2,
  jsonb_build_object('old_name',$3::text,'name',$4::text,'old_email',$5::text,'email',$6::text))`,
 		id, out.UpdatedAt, before.Name, name, before.Email, email)
 	if err != nil {

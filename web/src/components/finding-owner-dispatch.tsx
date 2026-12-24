@@ -624,7 +624,7 @@ export function FindingOwnerDispatch({
                                       </p>
                                       {finding.dispatched_at && (
                                         <p className="mt-1 text-muted-foreground text-xs">
-                                          已有下发时间，邮件接收后保留原记录。
+                                          同一轮保留首次下发时间。复测仍可复现或漏洞重开后，邮件可记录新一轮下发时间。
                                         </p>
                                       )}
                                     </div>
@@ -851,7 +851,7 @@ export function FindingOwnerDispatch({
               {preview ? (
                 <>
                   <p className="text-muted-foreground text-xs">
-                    邮件服务器接收后补记符合时序的下发时间，保留已有记录。
+                    邮件服务器接收后，按本轮首次下发时间补记，保留同一轮已有记录。
                   </p>
                   {options?.notify_enabled === false && (
                     <p className="text-amber-700 text-xs">

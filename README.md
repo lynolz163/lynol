@@ -1,19 +1,20 @@
 <div align="center">
 
-# ARTEX
+<img src="web/public/logo.svg" width="88" height="88" alt="lynol" />
 
-AI 自主渗透测试系统（Go 后端 + Next.js 前端）
+# lynol — 智能安全治理平台
 
+lynol — Intelligent Security Governance Platform
 
-🌐 **在线 Demo**： [https://artex-demo.vercel.app/](https://artex-demo.vercel.app/)
+AI 驱动的安全评估与漏洞全生命周期治理平台。
 
 </div>
 
 ---
 
-## 截图预览
+已有部署升级时，请先保留原数据库名、数据库用户、数据卷及配置文件。新版本固定登录名为 `lynol`，沿用原密码，升级后需要重新登录。浏览器中的列表偏好会恢复默认值。使用 Compose 时请沿用原项目名，并在 .env 中显式设置原 POSTGRES_USER 和 POSTGRES_DB，新应用服务名为 `lynol`。旧版二进制首次升级需同时替换启动脚本及程序。
 
-> 完整交互见[在线 Demo](https://artex-demo.vercel.app/)。
+## 截图预览
 
 | 仪表盘（总览 / Token 消耗 / 活动流） | 任务列表 |
 | :---: | :---: |
@@ -49,7 +50,7 @@ AI 自主渗透测试系统（Go 后端 + Next.js 前端）
 ## 审批记录详情
 
 全局「审批记录」、任务内「拦截审批」及对话中的审批卡片均支持展开查看详情。展示结构参考
-[AegisHook 的审批详情组件](https://github.com/RuoJi6/AegisHook/blob/main/web/src/components/CallDetail.vue)，沿用 ARTEX 的组件和主题：
+[AegisHook 的审批详情组件](https://github.com/RuoJi6/AegisHook/blob/main/web/src/components/CallDetail.vue)，沿用 lynol 的组件和主题：
 
 
 ## 资产同步（ScopeSentry）
@@ -58,7 +59,7 @@ AI 自主渗透测试系统（Go 后端 + Next.js 前端）
 
 - 在「**资产同步**」页填 ScopeSentry 的地址与 API Key，接入数据源；
 - 按**项目**或**任务**维度选择要同步的目标与资产类型（域名 / 子域 / IP / 端口 / 站点 / 端点…）；
-- 一键导入并按公司资产范围归并，直接进入 ARTEX 的资产图供 agent 探索使用。
+- 一键导入并按公司资产范围归并，直接进入 lynol 的资产图供 agent 探索使用。
 
 ---
 
@@ -115,27 +116,24 @@ docker compose up -d          # 拉取 ghcr.io/lynolz163/lynol 镜像 + postgres
 
 ### 方式三：下载预编译二进制（Releases）
 
-到 [Releases](https://github.com/Hinln/ARTEX/releases) 下载对应平台的 zip，解压后得到 `artex` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`：
+到 [Releases](https://github.com/lynolz163/lynol/releases) 下载对应平台的 zip，解压后得到 `lynol` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`：
 
 ```bash
 cp config.example.json config.json   # 填好 database 连接
 ./start.sh                           # → http://localhost:8787
 ```
 
-> 请用 `start.sh` / `start.bat` 启动，而不是直接跑 `./artex`。它是个守护脚本：程序退出后按退出码决定是否重新拉起，**页面上的[一键更新](#方式一页面一键更新推荐)靠它完成换装**。直接运行 `./artex` 时更新完就不会被拉起了。
-> 后台常驻：`nohup ./start.sh >artex.log 2>&1 &`。
+> 请用 `start.sh` / `start.bat` 启动，而不是直接跑 `./lynol`。它是个守护脚本：程序退出后按退出码决定是否重新拉起，**页面上的[一键更新](#方式一页面一键更新推荐)靠它完成换装**。直接运行 `./lynol` 时更新完就不会被拉起了。
+> 后台常驻：`nohup ./start.sh >lynol.log 2>&1 &`。
 
 ### 方式四：从源码编译单二进制
 
 ```bash
-# 1) 前端静态导出
-cd web && npm ci && npm run build:static && cd ..
-# 2) 拷进内嵌目录
-cp -r web/out server/webui/dist
-# 3) 编译（-tags embedui 才内嵌前端）
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+./build.sh --local
 ./start.sh
 ```
+
+本地构建会写入当前 Git 版本。检出干净的正式标签时，设置页可比较新版本；有未提交修改或处于标签之间时，设置页会显示开发构建。安装了 npm 时会嵌入前端。
 
 ### 方式五：构建跨平台 Release 压缩包
 
@@ -143,13 +141,13 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 
 ```bash
 ./build.sh --release
-# 产物：dist/artex-0.3.3-*.zip
+# 产物：dist/lynol-0.3.3-*.zip
 ```
 
-UPX 自解压二进制可能与部分 Linux 内核、虚拟化环境或安全策略不兼容，因此默认不启用。可用 `ARTEX_TARGETS` 自定义目标；确认目标运行环境兼容时，可显式传入 `--upx` 进一步缩小二进制：
+UPX 自解压二进制可能与部分 Linux 内核、虚拟化环境或安全策略不兼容，因此默认不启用。可用 `LYNOL_TARGETS` 自定义目标；确认目标运行环境兼容时，可显式传入 `--upx` 进一步缩小二进制：
 
 ```bash
-ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
+LYNOL_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
 ./build.sh --target linux/amd64 --upx
 ```
 
@@ -157,34 +155,27 @@ ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
 
 ## 更新升级
 
-> 升级只换程序、不动数据：Postgres 数据卷 `pgdata`、`./data`（jwt.key / SQLite 等）、`./skills` 都会保留。**数据库迁移无需手动执行**——`artex` 每次启动会幂等重跑 `schema.sql`（含 `ADD COLUMN` / `CREATE INDEX IF NOT EXISTS`），即“重启即迁移”。升级前仍建议先备份 `./data` 与数据库。
+> 升级只换程序、不动数据：Postgres 数据卷 `pgdata`、`./data`（jwt.key / SQLite 等）、`./skills` 都会保留。**数据库迁移无需手动执行**——`lynol` 每次启动会幂等重跑 `schema.sql`（含 `ADD COLUMN` / `CREATE INDEX IF NOT EXISTS`），即“重启即迁移”。升级前仍建议先备份 `./data` 与数据库。
 
-### 本仓库的私有 Release 更新源
+### 本分支的发布与更新源
 
-页面一键更新固定从 [Hinln/ARTEX Releases](https://github.com/Hinln/ARTEX/releases) 检查和下载版本。克隆或通过 Git 更新源码也使用 `Hinln/ARTEX`；原项目的 Go module 路径保持不变。
+设置页从 [lynolz163/lynol Releases](https://github.com/lynolz163/lynol/releases) 检查版本并下载当前平台的安装包和校验文件。正式分支版本使用 `v0.3.15-lynol.10` 这样的标签，同一基础版本按末尾修订号的数值比较。
 
-这是私有仓库。请为运行 ARTEX 的后端进程设置 `ARTEX_UPDATE_GITHUB_TOKEN`，令牌只需本仓库的 **Contents: read** 权限。令牌由后端用于查询 Release 和下载附件，不发送给浏览器，也不要提交到 Git。
+公开 Release 可以匿名下载。需要提高 GitHub API 配额时，可为后端设置可选的 `LYNOL_UPDATE_GITHUB_TOKEN`，仅授予本仓库读取权限。Compose 从本地 `.env` 传入变量，直接运行 `start.sh` 时从进程环境读取。
 
-```bash
-# 先在当前 shell 或服务环境中安全设置 ARTEX_UPDATE_GITHUB_TOKEN
-./start.sh
-```
-
-本地直接启动时，`start.sh` 不会自动读取 `.env`；必须将变量导出到进程环境。Docker Compose 部署则可在未纳入 Git 的 `.env` 中填写该变量，并重建 artex 容器；镜像需要包含本分支的更新代码，旧版镜像不会因此切换升级源。
-
-需要先在本仓库发布非 draft、非 prerelease 的正式 Release，并附上 `artex-<版本>-<os>-<arch>.zip` 和 `SHA256SUMS`，页面才能提供可安装更新。仓库里只有源码时还不能在线升级。现有 Release 工作流会在推送 `v*` tag 时为当前仓库生成这些附件。
+旧二进制自带旧更新器。首次切换时，需从本仓库安装含新更新器的 [Release 安装包](https://github.com/lynolz163/lynol/releases) 或 `ghcr.io/lynolz163/lynol` 对应版本镜像。随后即可在设置页检查本分支的新版本。
 
 ### 方式一：页面一键更新（推荐）
 
 在 **系统配置** 页（侧边栏「系统配置」→ `/system/settings`）的**版本与更新**卡片里，可以直接检查并安装新版本，无需登录服务器。
 
-点「更新」后：下载当前平台的发布包 → 比对 Release 的 `SHA256SUMS` → 用 `-h` 冒烟测试新二进制 → 暂存为 `artex.new` → 程序退出，由 `start.sh` / `start.bat` 重新拉起并完成换装。页面会自动等到新版本上线后刷新。
+点「更新」后：下载当前平台的发布包 → 比对 Release 的 `SHA256SUMS` → 用 `-h` 冒烟测试新二进制 → 暂存为 `lynol.new` → 程序退出，由 `start.sh` / `start.bat` 重新拉起并完成换装。页面会自动等到新版本上线后刷新。
 
-- **失败不会留下坏程序**：校验或冒烟不通过就丢弃暂存件、继续跑当前版本；换装后的新版若连续 3 次启动失败，会自动回滚到 `artex.old`（失败的那个留作 `artex.failed` 供排查）。
-- **随时可回退**：上一版本保留为 `artex.old`，卡片上有「回滚到上一版本」。注意数据库结构不会回退。
+- **失败不会留下坏程序**：校验或冒烟不通过就丢弃暂存件、继续跑当前版本；换装后的新版若连续 3 次启动失败，会自动回滚到 `lynol.old`（失败的那个留作 `lynol.failed` 供排查）。
+- **随时可回退**：上一版本保留为 `lynol.old`，卡片上有「回滚到上一版本」。注意数据库结构不会回退。
 - **更新会中断正在运行的任务**——更新即重启，请在空闲时进行。
 - **开发构建不给更新**：版本号是 `dev` 或 `git describe` 带后缀时禁用，避免正式版覆盖掉本地调试的二进制。
-- **Docker 下只换程序、不换镜像**：镜像里的 playwright / nmap 等工具链不会跟着升级，且 `docker compose up -d` 重建容器后会退回镜像自带的版本。要连镜像一起升级仍请用 `docker compose pull artex && docker compose up -d artex`。
+- **Docker 下只换程序、不换镜像**：镜像里的 playwright / nmap 等工具链不会跟着升级，且 `docker compose up -d` 重建容器后会退回镜像自带的版本。要连镜像一起升级仍请用 `docker compose pull lynol && docker compose up -d lynol`。
 - 访问 GitHub 需要代理时，在同一页面配置**全局代理**即可，更新链路会走它。更新只从 GitHub 域名下载并强制 HTTPS。
 
 ### 方式二：一键更新脚本
@@ -196,36 +187,34 @@ cd lynol
 
 脚本先可选 `git pull` 拉取最新代码，再让你选 **① Docker 更新** 或 **② 本地编译更新**（与 `install.sh` 对应）：
 
-- **① Docker**：可指定目标镜像 tag（回车沿用 `.env` 的 `ARTEX_TAG`，缺省 `latest`）→ `docker compose pull` → `docker compose up -d`（换新镜像重启即自动迁移）。
-- **② 本地**：重建前端静态产物 → 重新编译 `./artex`（完成后重启进程生效）。
+- **① Docker**：可指定目标镜像 tag（回车沿用 `.env` 的 `LYNOL_TAG`，缺省 `latest`）→ `docker compose pull` → `docker compose up -d`（换新镜像重启即自动迁移）。
+- **② 本地**：重建前端静态产物 → 重新编译 `./lynol`（完成后重启进程生效）。
 
 ### 方式三：Docker Compose（手动）
 
 ```bash
 cd lynol
-git pull                       # 更新 compose / 脚本（可选）
-# 指定版本：在 .env 设 ARTEX_TAG=v0.2.0；不设则用 latest
-docker compose pull artex
-docker compose up -d artex     # 换新镜像重启 → 自动迁移 schema
+git pull --ff-only https://github.com/lynolz163/lynol.git main  # 更新 compose / 脚本（可选）
+# 指定版本：在 .env 设 LYNOL_TAG=v0.2.0；不设则用 latest
+docker compose pull lynol
+docker compose up -d lynol     # 换新镜像重启 → 自动迁移 schema
 docker image prune -f          # 清理旧镜像（可选）
 ```
 
 ### 方式四：预编译二进制（Releases）
 
-到 [Releases](https://github.com/Hinln/ARTEX/releases) 下载新版本 zip，停掉旧进程后覆盖 `artex` 与 `skills/`（保留你的 `config.json` 与 `data/`），重启即可：
+到 [Releases](https://github.com/lynolz163/lynol/releases) 下载新版本 zip，停掉旧进程后覆盖 `lynol` 与 `skills/`（保留你的 `config.json` 与 `data/`），重启即可：
 
 ```bash
-cp -r <解压目录>/skills ./ && cp <解压目录>/artex ./
+cp -r <解压目录>/skills ./ && cp <解压目录>/lynol ./
 ./start.sh
 ```
 
 ### 方式五：从源码编译
 
 ```bash
-git pull
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+git pull --ff-only https://github.com/lynolz163/lynol.git main
+./build.sh --local
 # 重启 ./start.sh
 ```
 
@@ -233,24 +222,24 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 
 ## 配置
 
-**数据库**（`config.json`，或用环境变量 `ARTEX_PG_DSN` 覆盖）：
+**数据库**（`config.json`，或用环境变量 `LYNOL_PG_DSN` 覆盖）：
 
 ```json
 {
   "database": {
     "host": "127.0.0.1", "port": 5432,
-    "user": "artex", "password": "yourpass",
-    "dbname": "artex", "sslmode": "disable"
+    "user": "lynol", "password": "yourpass",
+    "dbname": "lynol", "sslmode": "disable"
   }
 }
 ```
 
 **LLM**：`export ANTHROPIC_API_KEY=sk-...`（或 `OPENAI_API_KEY`），也可在 UI 的「LLM 配置」页填写。
-可选：`ARTEX_LLM_PROVIDER` / `ARTEX_LLM_MODEL` / `ARTEX_LLM_BASE_URL` / `ARTEX_LLM_PROXY`。
+可选：`LYNOL_LLM_PROVIDER` / `LYNOL_LLM_MODEL` / `LYNOL_LLM_BASE_URL` / `LYNOL_LLM_PROXY`。
 
 **并发**：每个任务的 work agent 数在「系统设置」里配置（默认 3）。
 
-**常用参数**：`./start.sh -addr :8787 -proxy :8788`（`-addr` 前端+API，`-proxy` 流量录制代理）。启动脚本会把参数原样透传给 `artex`。
+**常用参数**：`./start.sh -addr :8787 -proxy :8788`（`-addr` 前端+API，`-proxy` 流量录制代理）。启动脚本会把参数原样透传给 `lynol`。
 
 ### 反向代理部署（HTTPS / 只开放 443）
 
@@ -295,7 +284,21 @@ server {
 
 新版后端首次启动会预置可编辑的「漏洞复测」（`retester`）Agent，可在 Agent 管理中配置提示词、LLM、运行预算和工具。默认使用其绑定的 LLM，未绑定则使用全局激活配置。复测会话成功完成且结论为「已修复」时，系统自动将漏洞处置状态改为「已修复」；已关闭的漏洞再次复测并确认「仍可复现」时，重新进入「已确认」状态。执行中、失败、停止或无法确认时保留原状态。原始证据和报告始终保留。也可在状态下拉菜单中手动选择「已修复」。同一漏洞正在复测时复用已有会话，停止、失败或服务重启后可重新发起。
 
-本版历史记录通过漏洞详情和会话查看，暂未纳入漏洞报告导出或任务归档包，也未自动关联流量包。演示模式只生成明确标注的模拟记录，不请求真实目标。
+任务归档包 v4 会保存每轮已结束复测的备注、证据快照、结论、起止时间及原会话关联。还原后可在漏洞详情查看，原会话仍存在时可打开。请先结束进行中的复测再归档。v1 至 v3 旧包还原后，漏洞详情按原复测编号读取同库保留的流转记录，并核对原会话创建记录及结构化工具回执，显示可证实的时间、结论、备注和证据。已还原的旧任务也适用。未留存的信息标为未知；只有明确完成并确认修复的轮次才计入确认修复时间。漏洞报告导出和流量关联仍独立处理。演示模式只生成明确标注的模拟记录，不请求真实目标。
+
+### 旧版本治理数据核对与补录
+
+使用新版二进制的 `history-repair` 子命令可直接连接现有数据库。它沿用 lynol 的数据库配置，也可通过 `LYNOL_PG_DSN` 明确选择目标库。命令独立运行，默认以只读连接输出 JSON 预览。
+
+```bash
+./lynol history-repair retests
+./lynol history-repair mail
+./lynol history-repair reports -kind weekly -from 2026-11-30 -to 2026-12-06 -scope all
+```
+
+- **复测**：仅盘点缺少原始明细的轮次及其留存证据。旧任务还原后，详情页自动显示可追溯字段和缺失项。
+- **邮件**：核对已成功投递的回执和当时的漏洞清单。`mail -apply` 可补写缺失的发送历史；相同回执重复运行只记一次。缺证和相互矛盾的记录会列原因供核对。
+- **历史周报/月报**：指定完整且已结束的自然周或自然月，以北京时间为准。可选 `-scope all`（全局）、`-scope unassigned`（未归属部门）或 `-department ID`。预览逐期列出已有报告和快照缺口。确认预览后，同一条命令附加 `-apply -actor "经办人姓名"`，可把符合条件的期间保存到报告历史，供查看和导出。记录保留补报来源，未知存量保留为未知。历史补报独立于定时投递，无邮件重发。
 
 ### 漏洞治理
 
@@ -333,7 +336,7 @@ server {
 ./dev.sh    # 后端(:8787) + 流量代理(:8788) + 前端 next dev(:5173) → http://localhost:5173
 ```
 
-- 后端：`go run ./cmd/artex`（不带 `-tags embedui` 则不内嵌前端）
+- 后端：`go run ./cmd/lynol`（不带 `-tags embedui` 则不内嵌前端）
 - 前端：`cd web && npm run dev`（`/api` 反代到后端，带热更新）
 - 测试：`go test ./...`
 - Mock 预览（无后端）：`cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
@@ -342,7 +345,7 @@ server {
 
 ## 系统技术架构
 
-ARTEX 是一套 **LLM 多 agent 驱动的自主渗透系统**：Go 单体后端（内嵌 Next.js 前端）+ PostgreSQL，agent 能力由 [`norma`](https://github.com/Autumn-27/norma) SDK 提供（`agentcore` / `tool` / `permission` / `harness` / `memory` / `transcript`）。核心是**双图架构**，以及围绕它的两条自主性机制：**worker 间过程级信息交换**与 **planner 多轮共享 todolist 稳定攻击链路**。
+lynol 集资产管理、安全评估、漏洞治理、修复跟踪与风险分析于一体。平台使用 Go 后端、内嵌的 Next.js 前端和 PostgreSQL。多智能体能力由 [`norma`](https://github.com/Autumn-27/norma) SDK 提供（`agentcore` / `tool` / `permission` / `harness` / `memory` / `transcript`）。核心是**双图架构**，以及围绕它的两条自主性机制：**worker 间过程级信息交换**与 **planner 多轮共享 todolist 稳定攻击链路**。
 
 ### 总体分层
 
@@ -506,7 +509,7 @@ flowchart TB
   R3["第 3 轮（②产出 fact）　派意图③"] --> T3
 ```
 
-于是攻击链在“事件驱动 + 无状态会话”的环境下依然**稳定推进、不重复、不错序**——这是 ARTEX 能自主走完多步利用链的关键。
+于是攻击链在“事件驱动 + 无状态会话”的环境下依然**稳定推进、不重复、不错序**——这是 lynol 能自主走完多步利用链的关键。
 
 ---
 
@@ -525,7 +528,7 @@ https://github.com/oritera/Cairn
 
 > ⚠️ **重要提示**：开源协议本身不限制软件的使用用途。以下的「使用限制」与「免责声明」是作者对使用者的额外约定与郑重声明，请务必遵守。
 
-**ARTEX 仅供个人学习、代码研究与本地技术验证使用，不得用于对任何线上系统或网站发起实际测试。**
+**lynol 仅供个人学习、代码研究与本地技术验证使用，不得用于对任何线上系统或网站发起实际测试。**
 
 ### 允许使用范围
 

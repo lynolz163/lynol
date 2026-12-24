@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/lynolz163/lynol/db"
 )
 
 type event struct {

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 720" fill="none">
+  <defs>
+    <pattern id="grid" width="116" height="64" patternUnits="userSpaceOnUse" x="12" y="8">
+      <path d="M0 0 116 64M0 64 116 0" stroke="#b9dcff" stroke-width=".8" opacity=".26"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".42" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="bounds"><ellipse cx="360" cy="363" rx="470" ry="350" fill="url(#fade)"/></mask>
+    <linearGradient id="pane" x2="0.7" y2="1">
+      <stop stop-color="#72c7ff" stop-opacity=".1"/>
+      <stop offset=".57" stop-color="#5d98ff" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#4af0ff" stop-opacity=".09"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#86f5ff"/><stop offset=".2" stop-color="#588cff"/>
+      <stop offset=".5" stop-color="#d7ffff"/><stop offset=".72" stop-color="#609bff"/><stop offset="1" stop-color="#bcfcff"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="white"/><stop offset=".6" stop-color="#e6f6ff"/><stop offset="1" stop-color="#91bdff"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".9" y2="1">
+      <stop stop-color="#b7fffa"/><stop offset=".48" stop-color="#52f6d6"/><stop offset="1" stop-color="#24c8db"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".25" y2="1">
+      <stop stop-color="#baedff"/><stop offset=".54" stop-color="#5392ff"/><stop offset="1" stop-color="#1938bf"/>
+    </linearGradient>
+    <filter id="blur" x="-70%" y="-100%" width="240%" height="300%"><feGaussianBlur stdDeviation="20"/></filter>
+    <path id="plate" d="m129 408 213-118q18-10 36 0l213 118q18 10 0 20L378 546q-18 10-36 0L129 428q-18-10 0-20Z"/>
+    <g id="point"><circle r="11" fill="#4ce9ff" opacity=".15"/><circle r="3.5" fill="#acfffa"/></g>
+  </defs>
+  <g mask="url(#bounds)">
+    <path fill="url(#grid)" d="M0 0h720v720H0z"/>
+    <path d="M-30 185 360 400 750 185M12 584l696-384M360 0v720M128 140v450m464-450v450" stroke="#c6edff" opacity=".44" stroke-dasharray="3 6"/>
+    <path d="m-12 258 140 77v81m464-204v108l152 84M592 520v-70L736 370M0 570l128-71" stroke="#89efff" opacity=".6"/>
+    <use href="#point" x="128" y="335"/><use href="#point" x="592" y="320"/><use href="#point" x="128" y="499"/>
+    <use href="#point" x="592" y="520"/><use href="#point" x="360" y="144"/>
+  </g>
+  <use href="#plate" y="52" fill="#071983" opacity=".6" filter="url(#blur)"/>
+  <use href="#plate" y="44" stroke="url(#edge)" opacity=".42"/>
+  <use href="#plate" y="22" fill="url(#pane)" stroke="url(#edge)" opacity=".68"/>
+  <use href="#plate" fill="url(#pane)" stroke="url(#edge)" stroke-width="1.5"/>
+  <path d="m226 418 126 68 152-84-120-60Z" fill="#103199" filter="url(#blur)"/>
+  <g stroke-linejoin="round" stroke-width="1.2">
+    <path d="m227 222 75-43 25 14-75 44Z" fill="#e1f5ff" stroke="white"/>
+    <path d="M227 222v175l25 14V237Z" fill="url(#side)" stroke="#9fd8ff"/>
+    <path d="M252 237 327 193v174l48 28v87l-123-71Z" fill="url(#ice)" stroke="white"/>
+    <path d="m252 411 75-44 48 28v87Z" fill="url(#side)" stroke="#bbdfff"/>
+    <path d="m327 367 113-67 48 28-113 67Z" fill="#cbeaff" stroke="#f5fcff"/>
+    <path d="m375 395 113-67v87l-113 67Z" fill="url(#ice)" stroke="white"/>
+    <path d="m375 270 113-67v80l-113 67Z" fill="#25f9de" opacity=".7" filter="url(#blur)"/>
+    <path d="m350 256 113-67 25 14-113 67Z" fill="#aefff4" stroke="#c4fff7"/>
+    <path d="m350 256 25 14v80l-25-14Z" fill="#19abce" stroke="#74fff0"/>
+    <path d="m375 270 113-67v80l-113 67Z" fill="url(#mint)" stroke="#acffff"/>
+  </g>
+</svg>

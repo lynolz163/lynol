@@ -110,11 +110,15 @@ func (s *Store) UndoAssignment(ctx context.Context, original, key string) (Assig
 		}
 		events[item.Asset] = event
 		for _, old := range item.Before {
-			if err = activeRef(ctx, tx, "department", "receiver_id", old.DepartmentID); err != nil {
-				return AssignmentUndoResult{}, conflict("原接收部门已停用，请重新选择可用接收方")
+			if old.DepartmentID == nil { // Unassigned rows have no business line.
+				continue
 			}
-			if err = activeRef(ctx, tx, "business_line", "receiver_id", old.BusinessLineID); err != nil {
-				return AssignmentUndoResult{}, conflict("原接收业务线已停用，请重新选择可用接收方")
+			target := Rule{DepartmentID: *old.DepartmentID, BusinessLineID: old.BusinessLineID, Active: true}
+			if err = validateRuleTarget(ctx, tx, target); err != nil {
+				if invalid, ok := err.(*APIError); ok {
+					return AssignmentUndoResult{}, conflict("原归属无法恢复：" + invalid.Message + "，请重新选择接收方")
+				}
+				return AssignmentUndoResult{}, err
 			}
 		}
 	}
@@ -145,12 +149,12 @@ func (s *Store) UndoAssignment(ctx context.Context, original, key string) (Assig
 				return out, err
 			}
 			for _, old := range item.Before {
-				if _, err = tx.ExecContext(ctx, `INSERT INTO org.asset_ownership(asset_id,department_id,business_line_id,source,rule_id,rule_revision_id,valid_from,finding_from,finding_to,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'ARTEX 管理员')`, item.Asset, old.DepartmentID, old.BusinessLineID, old.Source, old.RuleID, old.RuleRevisionID, at, old.FindingFrom, old.FindingTo, op); err != nil {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO org.asset_ownership(asset_id,department_id,business_line_id,source,rule_id,rule_revision_id,valid_from,finding_from,finding_to,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'lynol 管理员')`, item.Asset, old.DepartmentID, old.BusinessLineID, old.Source, old.RuleID, old.RuleRevisionID, at, old.FindingFrom, old.FindingTo, op); err != nil {
 					return out, err
 				}
 			}
 			if len(item.Before) == 0 {
-				if _, err = tx.ExecContext(ctx, "INSERT INTO org.asset_ownership(asset_id,source,valid_from,operation_id,created_by) VALUES($1,'manual',$2,$3,'ARTEX 管理员')", item.Asset, at, op); err != nil {
+				if _, err = tx.ExecContext(ctx, "INSERT INTO org.asset_ownership(asset_id,source,valid_from,operation_id,created_by) VALUES($1,'manual',$2,$3,'lynol 管理员')", item.Asset, at, op); err != nil {
 					return out, err
 				}
 			}
@@ -180,7 +184,7 @@ func (s *Store) UndoAssignment(ctx context.Context, original, key string) (Assig
 		old := r
 		r.Revision++
 		r.Active = false
-		if err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,false,$8,$9,'ARTEX 管理员') RETURNING id`, r.ID, r.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, r.Priority, at, op).Scan(&r.RevisionID); err != nil {
+		if err = tx.QueryRowContext(ctx, `INSERT INTO org.attribution_rule_revision(rule_id,match_type,domain_pattern,ip_cidr,department_id,business_line_id,priority,active,valid_from,operation_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,false,$8,$9,'lynol 管理员') RETURNING id`, r.ID, r.MatchType, domain, cidr, r.DepartmentID, r.BusinessLineID, r.Priority, at, op).Scan(&r.RevisionID); err != nil {
 			return out, err
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE org.attribution_rule SET revision=$2 WHERE id=$1", r.ID, r.Revision); err != nil {

@@ -105,11 +105,11 @@ func (s *Store) SetFindingAsset(ctx context.Context, findingID, assetID int64, k
 	}
 	out.OperationID = op
 	var changed bool
-	if err = tx.QueryRowContext(ctx, `SELECT org.write_finding_asset($1,$2,$3,$4,'ARTEX 管理员')`, findingID, assetID, out.EffectiveAt, op).Scan(&changed); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT org.write_finding_asset($1,$2,$3,$4,'lynol 管理员')`, findingID, assetID, out.EffectiveAt, op).Scan(&changed); err != nil {
 		return out, err
 	}
 	if changed {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO public.finding_history(finding_id,kind,actor,occurred_at,metadata) VALUES($1,'primary_asset_changed','ARTEX 管理员',$2,jsonb_build_object('asset_id',$3::bigint))`, findingID, out.EffectiveAt, assetID); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO public.finding_history(finding_id,kind,actor,occurred_at,metadata) VALUES($1,'primary_asset_changed','lynol 管理员',$2,jsonb_build_object('asset_id',$3::bigint))`, findingID, out.EffectiveAt, assetID); err != nil {
 			return out, err
 		}
 	}
